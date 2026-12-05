@@ -1,0 +1,323 @@
+# Epic 23 — Home: Home Assistant and AI control of the home
+
+> Status: **Planned** (2026-12-05). Nothing is built.
+> Scope spans two repositories: **raspberry_deployment** (the `home-assistant`
+> namespace, its manifests, the backup job, the cloudflared and node-firewall
+> changes) and **Contacts** (this plan, the Echo PRD and architecture, the
+> status-bar lamp). Home Assistant's own configuration (users, integrations,
+> exposure) is done in its UI, by the Owner.
+
+Requirements: PRD FR-93 to FR-99 (`echo/prd.md` §4.22), with amendments to NFR-05
+and NFR-23 and the Owner decision Q-16. Architecture: AD-56 to AD-58
+(`echo/architecture.md` §5K), which amend AD-24, AD-51, AD-53 and AD-55.
+
+## 1. Why
+
+The Owner wants to control the home (water heater, TVs, Siemens appliances, the
+bedroom AC) from one place, and to let AI clients (Claude, Gemini, others) do it on
+request. Home Assistant (HA) is that place. It runs on the home-rasps cluster beside
+Contacts/Atlas and GlutenGuardian, in its own namespace, behind the same Cloudflare
+tunnel, and exposes its built-in MCP server to AI clients.
+
+HA is a **separate deployable**, not an Echo module (AD-1 is about Echo's backend):
+it is a third-party application with its own users, its own login and its own MCP
+server. It belongs in Echo's plan because it is one more Area the Owner runs on the
+same cluster, under the same platform rules (AD-49 to AD-55), and the cluster's
+memory, exposure and backup decisions are made here.
+
+## 2. Non-negotiable constraints
+
+1. **Same door as everything else.** The only way in from outside is the Cloudflare
+   tunnel. No router port. No LAN or tailnet path to HA's UI (AD-53 rule 4; Q-16).
+2. **AI gets the least.** AI clients act as a separate **non-admin** HA user, see only
+   the entities the Owner exposes, and can be cut off in seconds. No remote start of
+   an appliance until the Owner has tested it and agreed.
+3. **A water heater never stays on.** The 90-minute auto-off lives in git, read-only to
+   the UI and to AI, and survives restarts and restores.
+4. **No secret in git.** HA credentials are entered in HA's UI; the backup job's
+   credentials come from Vault (AD-52).
+5. **HA must start on its own after a power cut**, without waiting for Vault (which
+   comes up sealed) or for the internet.
+6. **Ask before anything hard to undo:** DNS, tunnel hostnames, Access, WAF and
+   rate-limit rules, the node firewall, deleting anything.
+
+## 3. Architecture (summary; the rules are AD-56 to AD-58)
+
+```mermaid
+flowchart LR
+  owner([Owner]):::p
+  ai([AI clients]):::p
+  subgraph CF[Cloudflare, mayaffit.com]
+    ha_h["ha.mayaffit.com<br/>Access: the Owner only<br/>origin checks the Access JWT"]
+    as_h["assist.mayaffit.com<br/>no Access; WAF path allow-list<br/>and rate limits"]
+  end
+  subgraph K[home-rasps]
+    cfd["cloudflared x2"]
+    ha["Home Assistant<br/>ns home-assistant<br/>host network on rasp01"]
+    bk["backup CronJob<br/>age + rclone"]
+  end
+  dev["Home LAN devices<br/>water heater, TVs, AC"]
+  ext["Home Connect cloud<br/>HA push relay"]:::x
+  drive["Operator's Google Drive<br/>(AD-24)"]:::x
+  owner --> ha_h --> cfd
+  ai --> as_h --> cfd
+  cfd -->|"rasp01:8123<br/>node firewall: pod CIDR only"| ha
+  ha <-->|"broadcast, discovery,<br/>local APIs"| dev
+  ha <--> ext
+  bk -->|"HA backups"| drive
+  classDef p fill:#eef,stroke:#446
+  classDef x fill:#f5f5f5,stroke:#999,stroke-dasharray:4
+```
+
+| Component | Repo | Runs in | Notes |
+|---|---|---|---|
+| Home Assistant | raspberry_deployment `apps/home-assistant/` | ns `home-assistant`, rasp01, host network | image pinned by tag and digest; `Recreate`; `home-important` priority |
+| `ha-config` PVC | same | rasp01, `local-path`, 5Gi | `/config` |
+| `ha-config-files` ConfigMap | same | mounted read-only | `configuration.yaml`, `packages/safety.yaml`, `packages/appliances.yaml` |
+| `home-assistant` Service | same | ClusterIP 8123 | its endpoint is rasp01's node address |
+| `ha-backup` CronJob | same | ns `home-assistant`, rasp01 | age-encrypts HA's own backups, uploads with rclone (AD-24); Vault Agent pre-populate only |
+| node firewall rule | rasp01 host (AD-55 rule 1) | nftables | tcp/8123 only from the pod CIDR (and rasp02 if measured, AD-56 rule 4) |
+| status lamp | Contacts + raspberry_deployment `status-agent` | Echo top bar | one more lamp, from Epic 22 |
+
+## 4. Stories
+
+A story whose change goes through GitOps is done only when the **live object** shows
+it, not when its PR merges (AD-55 rule 4). **Owner step** marks work in a UI, a
+portal or in front of a device: the agent stops, gives the exact steps and waits.
+Every story ends with a 2–3 line report of what was done and how it was checked.
+
+### Wave 0 — Discovery
+
+#### 23.1 Discovery and plan confirmation — Wave 0
+
+Read-only, on the live cluster (no changes):
+- [ ] Namespaces, Services, IngressRoutes; no `home-assistant` namespace yet.
+- [ ] cloudflared: replicas, version, token (remote-managed) tunnel; the current
+  public hostnames and which have Access applications and `originRequest.access`
+  (the Owner reads them from the dashboard). Confirm the Contacts/Atlas pattern:
+  hostname → Service directly, Access with the origin check.
+- [ ] cloudflared's NetworkPolicy egress today (AD-51 rule 3): what it must gain to
+  reach rasp01's node address on 8123.
+- [ ] Storage classes and free disk per node; rasp02's SD load.
+- [ ] Memory per node with the kubelet `/stats/summary` method; ≥ 15% headroom on
+  rasp01 after HA's 256Mi request (AD-8).
+- [ ] rasp01's network: wired or Wi-Fi; UDP broadcast from the LAN reaches it (Switcher
+  discovery uses UDP 20002 and 20003).
+- [ ] Whether traffic from a cloudflared pod on rasp02 to rasp01's node address
+  arrives masqueraded as rasp02's address (`tcpdump` on rasp01). This sets
+  `trusted_proxies` and the firewall rule (AD-56 rule 4).
+- [ ] The state of node hardening (AD-55 rule 1): is there a host firewall on rasp01
+  yet, and how is it managed.
+- [ ] The latest stable HA release tag and its arm64 digest.
+- [ ] The tunnel's hostnames are under `mayaffit.com` (the Owner's brief wrote
+  `mayafit.com`).
+
+**Done when** the findings are reported (in the PR or chat) and the Owner OKs the
+plan, including the node choice (rasp01 expected, AD-56 rule 2).
+
+### Wave 1 — Home Assistant on the cluster (raspberry_deployment)
+
+#### 23.2 Namespace, storage and config files — Wave 1
+
+- [ ] `apps/home-assistant/namespace.yaml`: `home-assistant`; PSA `enforce: privileged`
+  (pinned version), `warn` and `audit: baseline` (AD-51 rule 4, as `monitoring-host`);
+  `vault-injection: enabled` (the backup job only).
+- [ ] `default-deny` NetworkPolicy and explicit allows for the backup job (AD-51 rule 1).
+  It does not govern the host-network HA pod; AD-56 rule 4 says what does.
+- [ ] `ha-config` PVC, 5Gi, `local-path`.
+- [ ] `configMapGenerator` for `config/configuration.yaml` and `config/packages/`, so
+  a change rolls the pod.
+- [ ] `kubectl kustomize` renders; a server-side dry run of the namespace passes.
+
+#### 23.3 Home Assistant running, reachable only from the tunnel's side — Wave 1
+
+- [ ] Deployment per AD-56 rule 1 (host network, `ClusterFirstWithHostNet`, rasp01,
+  `Recreate`, `TZ=Asia/Jerusalem`, probes on 8123, requests 250m/256Mi, limit 1Gi, no
+  privilege escalation, capabilities dropped except what discovery is measured to
+  need). ClusterIP Service `home-assistant:8123`.
+- [ ] `configuration.yaml` per AD-56 rule 5 (`trusted_proxies`, `ip_ban_enabled`,
+  `login_attempts_threshold`, packages).
+- [ ] **Owner-approved node change:** the rasp01 firewall rule (AD-56 rule 4), recorded
+  with the command that removes it.
+- [ ] cloudflared's NetworkPolicy gains egress to rasp01's node address `/32` on 8123.
+- [ ] **Owner step:** onboarding through `kubectl port-forward` (no LAN path): create the
+  Owner's HA user with a password from the password manager and TOTP MFA; location,
+  time zone Asia/Jerusalem, metric units.
+- [ ] Checks: the pod is Ready; from a LAN device `http://<rasp01>:8123` does **not**
+  connect; a request with `X-Forwarded-For` from a pod on each node is accepted (no
+  HTTP 400 "untrusted proxy"); rasp01 still has ≥ 15% memory headroom.
+
+### Wave 2 — The edge (Owner, Cloudflare dashboard)
+
+#### 23.4 Two public hostnames, Access, WAF and rate limits — Wave 2
+
+Each change is approved by the Owner one at a time and recorded, with how to undo it,
+in `apps/home-assistant/README.md` (AD-57):
+- [ ] Tunnel public hostname `ha.mayaffit.com` →
+  `http://home-assistant.home-assistant.svc.cluster.local:8123`, with
+  `originRequest.access` required (AD-53 rule 5).
+- [ ] Access application on `ha.mayaffit.com`: the Owner's identity only.
+- [ ] Tunnel public hostname `assist.mayaffit.com` → the same Service, without Access.
+- [ ] WAF custom rule: on `assist.mayaffit.com`, block every path not on the allow-list
+  (AD-57 rule 2).
+- [ ] Rate limits on `assist.mayaffit.com`: `/api/mcp` and `/auth/*`.
+- [ ] Checks: `ha.mayaffit.com` shows Access first, then HA's login with MFA;
+  `curl -i https://assist.mayaffit.com/api/mcp` without a token → **401**;
+  `/` and `/api/states` on `assist` → **403** from Cloudflare; a burst on `/auth/*` → 429.
+
+### Wave 3 — First device and AI access
+
+#### 23.5 The water heater and the 90-minute safety — Wave 3
+
+- [ ] **Owner step:** add the **Switcher** integration (it should discover the heater on
+  the LAN). If it asks for a device token (newer models), the agent explains how to get
+  it; the Owner enters it in the UI, never in git or chat. Rename the entity to
+  `switch.water_heater`.
+- [ ] `packages/safety.yaml` (AD-58 rule 2): off after 90 minutes on; on HA start, an
+  on heater gets a new 90-minute window from the start.
+- [ ] **Owner step:** on and off from the UI; a 15-minute Switcher timer ends by itself.
+- [ ] The auto-off is proved once with a shortened window in a test PR (or the off
+  action run from Developer tools), then the 90-minute value is restored.
+
+#### 23.6 MCP server, the AI user and client connections — Wave 3
+
+- [ ] **Owner step:** user `ai-assistant`, **not** an administrator, strong password in
+  the password manager, TOTP MFA.
+- [ ] **Owner step:** add the **Model Context Protocol Server** integration; in Voice
+  assistants → Expose, turn off exposing new entities and expose **only**
+  `switch.water_heater`.
+- [ ] **Owner step:** Claude → custom connector `https://assist.mayaffit.com/api/mcp`,
+  log in through HA's OAuth **as `ai-assistant`**. Gemini and others: a long-lived
+  token of `ai-assistant` as the bearer, or a local stdio bridge (`mcp-proxy`). Token
+  names (never values) are recorded in the README.
+- [ ] The WAF allow-list is set to exactly the paths a browser trace of that login used
+  (AD-57 rule 2), and the 23.4 checks are run again.
+- [ ] Checks from Claude: "Turn on the water heater for 30 minutes" and "Is the water
+  heater on?" work; the logbook shows `ai-assistant`; a non-exposed entity cannot be
+  reached; deactivating `ai-assistant` makes the next call fail with 401, and
+  reactivating restores it (the kill switch, FR-96).
+
+### Wave 4 — Operations
+
+#### 23.7 Backups, alerts and runbooks — Wave 4 (can start after 23.3)
+
+- [ ] **Owner step:** HA → Backups: daily automatic backup, encrypted with HA's backup
+  key, kept 3 on the PVC; the key goes to the password manager.
+- [ ] `ha-backup` CronJob (AD-58 rule 3): after HA's backup, `age`-encrypts the newest
+  backup and uploads it with rclone to the operator's Drive folder `home-assistant`;
+  14 daily and 8 weekly (AD-24). Vault Agent pre-populate only (AD-55 rule 2).
+- [ ] The "backup older than 26 h" alert (AD-55 rule 3) covers this job.
+- [ ] `apps/home-assistant/README.md` runbooks: restore (same node, and onto rasp02 if
+  rasp01 is lost); rotate the AI user's token; cut AI access (deactivate
+  `ai-assistant`; second level, block all of `assist.mayaffit.com` at the edge); after
+  a power cut; the edge record of 23.4.
+- [ ] **Owner-approved drills:** a restore into a scratch pod (no host network, no
+  Service) ends at HA's login; a quiet-window reboot of rasp01 brings HA back Ready
+  with automations active while Vault is still sealed.
+
+#### 23.8 A status lamp for Home — Wave 4
+
+- [ ] The Epic 22 `status-agent` adds HA's pod readiness as a **Home** lamp in
+  `ops:health`; the Echo top bar shows it (owner only, as the other lamps).
+
+### Wave 5 — More devices
+
+#### 23.9 Smart TVs — Wave 5
+
+- [ ] **Owner step:** DHCP reservations for both TVs in the router (the agent reads the
+  leases with the Owner and proposes addresses); say which TV is in which room.
+- [ ] **Owner step:** Samsung — **Samsung Smart TV** integration, approve on the TV,
+  enable "Power on with mobile" / Wake-on-LAN; **SmartThings** if power-on from off
+  fails. TCL Google TV — **Android TV Remote** with the pairing code; optionally
+  **Google Cast**.
+- [ ] Rename to `media_player.<room>_tv`; expose both.
+- [ ] Checks from Claude: "Turn off the Samsung TV", "Set the TCL volume to 15",
+  "Open YouTube on the TCL".
+- [ ] If an integration needs a capability (for example `NET_RAW` for discovery), the
+  Deployment gains only that one, in a PR that says why.
+
+#### 23.10 Siemens appliances through Home Connect — Wave 5
+
+Requires the appliances to work in the Home Connect app already.
+- [ ] **Owner step:** a free developer account at developer.home-connect.com; register an
+  application, Authorization Code Grant flow, redirect URI
+  `https://my.home-assistant.io/redirect/oauth`; client ID and secret to the password
+  manager.
+- [ ] **Owner step:** HA → Application credentials → Home Connect; add the integration
+  and log in.
+- [ ] **Owner step:** install the HA Companion app and register it through Access with a
+  client certificate on the phone (AD-57 rule 6); if the Cloudflare plan has no Access
+  mutual TLS, notifications go by email instead (decided here with the Owner).
+- [ ] `packages/appliances.yaml`: a phone notification when the dishwasher or the
+  washing machine finishes.
+- [ ] Status entities exposed; control entities (start, program, power) **not**
+  exposed. Asking Claude to start the dishwasher fails.
+
+#### 23.11 Tadiran bedroom AC (check first) — Wave 5
+
+- [ ] **Owner step:** does the AC or its remote show a Wi-Fi symbol, and does it work in
+  a Tadiran app (which)?
+- [ ] If yes: the agent names the HA integration for that app (official, or
+  community/HACS), why, its upkeep and what it needs, and waits for the Owner's OK.
+  HACS would add third-party code to HA, so it is recorded as a decision first. Expose
+  `climate.bedroom_ac`: on/off, mode, target temperature.
+- [ ] If no: recorded under §7 as later (an IR blaster, for example ESPHome or
+  Broadlink; cheap hardware, no cloud).
+
+### Wave 6 — Close-out
+
+#### 23.12 Close-out — Wave 6
+
+- [ ] Memory per node re-measured; AD-8's node budget and GlutenGuardian's
+  `deployment.md` §3 "other workloads" figure updated with HA.
+- [ ] The PRD statuses of FR-93 to FR-99 updated; §9 of the architecture updated.
+- [ ] The "Done when" list below checked live and recorded.
+
+## 5. Security review checklist (self-review before each PR)
+
+- [ ] No credential in git: HA's are in its UI; the backup job's come from Vault.
+- [ ] Nothing reaches HA's port from the LAN or the tailnet (the node rule is live and
+  checked from a LAN device).
+- [ ] `ha.mayaffit.com` requires Access and the origin checks the Access JWT.
+- [ ] `assist.mayaffit.com` passes only the allow-listed paths; everything else is 403.
+- [ ] `ai-assistant` is not an administrator; the exposed-entity list is exactly the plan.
+- [ ] The safety automation is in git and not editable in the UI.
+- [ ] HA's image is pinned by digest; capabilities beyond the default set are justified.
+- [ ] The backup job runs restricted (non-root, read-only root, capabilities dropped)
+  and is fenced by the namespace's default-deny.
+
+## 6. Delivery plan (PRs)
+
+1. **Docs PR (this file, PRD §4.22, architecture §5K)** — Contacts repo,
+   `docs/epic-23-home-assistant`.
+2. **Infra PR 1 (23.2, 23.3)** — raspberry_deployment: `apps/home-assistant/`,
+   cloudflared egress. The node firewall rule is an Owner-approved host change.
+3. **Infra PR 2 (23.5, 23.10 packages)** — raspberry_deployment: `packages/*.yaml`.
+4. **Infra PR 3 (23.7, 23.8)** — raspberry_deployment: backup CronJob, alert,
+   README runbooks, status-agent lamp; Contacts: the lamp in the top bar.
+
+Each PR is built in its own worktree on a feature branch, self-reviewed with the
+code-review skill, and merged by the Owner. Small batches: rasp02's SD card cascades
+on mass rollouts.
+
+## 7. Open follow-ups (tracked here, not in GitHub issues)
+
+- More devices.
+- Ollama on the cluster as HA's local conversation agent.
+- A UPS for the cluster (until then, the power-cut runbook applies).
+- Home Connect remote start, after the Owner has tested it and agreed.
+- HA users for family members (the invited circle has no access to Home today).
+- If HA must be usable at home while the internet is down, revisit Q-16 (a LAN path).
+
+## Done when
+
+- HA runs in `home-assistant`; every manifest is in raspberry_deployment; no secret is
+  in git.
+- `ha.mayaffit.com` works behind Access (the Owner only) and HA's login with MFA.
+- `assist.mayaffit.com/api/mcp` works with HA auth and answers 401 without it; every
+  other path there is blocked at the edge.
+- Claude turns the water heater on and off, and the 90-minute auto-off works.
+- The TVs and the Siemens appliances are connected and exposed as planned (Siemens
+  status only).
+- The AC is done, or recorded as later with the reason.
+- Encrypted off-node backups run and a restore has been drilled; the runbooks exist.

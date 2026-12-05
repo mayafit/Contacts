@@ -7,7 +7,7 @@ paradigm: 'Modular monolith, layered per module, with immutable sources feeding 
 scope: 'Echo: the Contacts and Atlas Areas as built, plus the Connect layer, Unified Timeline, one Assistant, Privacy Center and People in Photos'
 status: draft-for-owner-review
 created: '2026-10-28'
-updated: '2026-11-04'
+updated: '2026-12-05'
 binds: [FR-01..FR-60, NFR-01..NFR-25, P-1..P-9, T0..T4]
 sources:
   - prd.md
@@ -1751,7 +1751,7 @@ flowchart LR
      |---|---|---|
      | `restricted` | `contacts`, `glutguard`, `vault`, `cloudflared`, `flux-system`, `headlamp` | after the fixes in rule 5, AD-52 and AD-53 (Headlamp's plugin pinned and non-root), nothing in them needs more |
      | `baseline` | `monitoring`, `headscale`, `ollama` | Grafana and Prometheus sidecars, the Headscale server and Ollama are not yet `restricted`-clean; the tailscale subnet router runs in **userspace networking mode**, so it needs no `NET_ADMIN` or `NET_RAW` `[ASSUMPTION AA-20]` |
-     | `privileged` | `kube-system` (k3s components), `logging` (fluent-bit reads `/var/log` through a hostPath, mounted **read-only**), `monitoring-host` (node-exporter: host network, PID and `/` read-only, moved there with the chart's `namespaceOverride`) | these need host access by design; `warn: baseline` stays on so nothing new slips in |
+     | `privileged` | `kube-system` (k3s components), `logging` (fluent-bit reads `/var/log` through a hostPath, mounted **read-only**), `monitoring-host` (node-exporter: host network, PID and `/` read-only, moved there with the chart's `namespaceOverride`), `home-assistant` (Home Assistant: host network for LAN discovery; fenced by a node firewall rule instead of a NetworkPolicy, AD-56) | these need host access by design; `warn: baseline` stays on so nothing new slips in |
 
      `baseline` forbids host namespaces, hostPath volumes and added capabilities such as `NET_ADMIN`, so node-exporter, fluent-bit and a kernel-mode subnet router cannot run under it; that is why they are placed as above.
      Rule 5 covers only Contacts' own containers, so the third-party workloads in the `restricted` namespaces (Vault and its injector, cloudflared, Headlamp, GlutenGuardian, Flux) get the same securityContext through their chart values or manifests, Vault with `disable_mlock` and no `IPC_LOCK`. A namespace's `enforce` label is raised to `restricted` only after its `warn` label has shown no violation for the running pods.
@@ -1811,7 +1811,7 @@ flowchart LR
      - The API server caps requested token lifetimes (`service-account-max-token-expiration`, 24 h), after checking that in-cluster consumers refresh their tokens.
   3. **Audit logging on the k3s API server:** `audit-policy-file` and `audit-log-path` under the k3s server directory, 30 days, size-rotated. The policy logs Secrets, ConfigMaps and TokenReviews at `Metadata` only (never their bodies), RBAC objects, ServiceAccount tokens, pods/exec and pods/portforward at `RequestResponse`, other writes at `Request`, and drops high-volume reads by system components. The log is shipped by the cluster's log pipeline (AD-55).
   4. **Nothing on the LAN.** The Grafana, Vault, Ollama and Headlamp Services become `ClusterIP`. The frontend chart's Traefik IngressRoute, including the catch-all `PathPrefix(/)` and the plain-HTTP `contacts.lan` host, is removed, so `/api/mcp` is no longer reachable around Access; the chart's default `global.publicUrl` (`http://contacts.lan` today) stops naming that host. `headlamp.local` is removed. Ollama and Headlamp move out of `kube-system` into their own namespaces (`ollama`, `headlamp`; AD-51 rule 4); Ollama is `ClusterIP` only, and is upgraded or removed if unused. Headlamp runs with no ServiceAccount RBAC: a user logs in with their own short-lived token.
-  5. **Origins check Cloudflare Access.** Every Access-protected hostname of the tunnel (`contacts`, `gg`, `grafana`, `headlamp`, `seq`, `k8s`) sets `originRequest.access` with `required: true`, the team name and the application's audience tag, so cloudflared rejects a request without a valid Access JWT. With the LAN routes gone and the frontend admitting only the `cloudflared` namespace (AD-51), Access is the only way in. The tunnel's hop to the API server verifies the cluster CA (`caPool`) instead of `noTLSVerify`.
+  5. **Origins check Cloudflare Access.** Every Access-protected hostname of the tunnel (`contacts`, `gg`, `grafana`, `headlamp`, `seq`, `k8s`, and `ha` from Epic 23; `assist` has no Access, AD-57) sets `originRequest.access` with `required: true`, the team name and the application's audience tag, so cloudflared rejects a request without a valid Access JWT. With the LAN routes gone and the frontend admitting only the `cloudflared` namespace (AD-51), Access is the only way in. The tunnel's hop to the API server verifies the cluster CA (`caPool`) instead of `noTLSVerify`.
   6. **Access policies by audience.** `contacts` and `gg` keep the family group. `grafana`, `headlamp` and `seq` are limited to the operator's identity. Seq loses its service-token policy and requires an ingestion API key. The orphan service token that never expires is revoked.
   7. **The tailnet is narrowed.** The subnet router stops advertising the pod and service CIDRs and advertises only the two node addresses (as host routes) for SSH and the API server. The Headscale ACL replaces `group:admin → *:*` with tagged destinations on ports 22 and 6443 only. Pre-auth keys are single-use, ephemeral where the device allows, and expire within an hour. Headscale stays public without Access (its clients need it), patched (AD-54) and pinned.
 - *Context:* `k8s.mayaffit.com` proxies to the API server behind an Access application whose only policy is a service token shared with Seq; behind it is a ServiceAccount token valid until 2036 with four cluster-admin bindings, three of them drift; nothing records what it does. Grafana, Vault, Ollama and Headlamp have LAN NodePorts, and Ollama's API needs no credential. The Owner chose to keep remote administration reachable from the internet but gated by their identity (decision of 2026-11-04), rather than VPN-only.
@@ -1878,6 +1878,84 @@ flowchart LR
 - *Context:* both nodes have 485 pending updates (OpenSSH and OpenSSL among them), accept SSH passwords, forward X11, give `NOPASSWD` sudo, run a full desktop image and have no host firewall. There is no backup of any Postgres, of Vault or of the k3s datastore; the only backup (Headscale) stays on the node it copies. Nothing alerts on a security event, and the control plane was at load 186 with about 40 MB free during the assessment. Decided by the Owner, 2026-11-04.
 - *Alternatives:* a NAS or object storage as the backup target (not chosen, as in AD-24; reversible by changing the rclone remote); Alertmanager with its own receiver (not chosen: Grafana alerting is already running); automatic reboots by `unattended-upgrades` (rejected: a control-plane reboot seals Vault, so reboots are operator-run).
 - *Consequences:* the operator has a monthly routine (Access log review, reboot window, a restore drill each phase). A node or SD card can be lost without losing data. The cluster's stability becomes a prerequisite of security work, not a separate concern.
+
+## 5K. Home: Home Assistant and AI Control (FR-93 to FR-99)
+
+*Added 2026-12-05 with PRD §4.22 and Q-16; the plan is `docs/planning/epic-23-home-assistant.md`. Home Assistant (HA) is a third-party application in its own namespace, not an Echo module: AD-1 (one backend process) is unaffected, and nothing in Echo's backend calls HA. These ADs place HA under the platform rules of §5J and record where its need for the host network makes a rule unusable and what replaces it.*
+
+```mermaid
+flowchart TB
+  subgraph Edge[Cloudflare]
+    H1["ha.mayaffit.com<br/>Access (Owner) + origin JWT check"]
+    H2["assist.mayaffit.com<br/>WAF path allow-list, rate limits"]
+  end
+  subgraph cf[ns cloudflared]
+    C["cloudflared x2<br/>egress: rasp01/32:8123 added"]
+  end
+  subgraph r1[rasp01 host network]
+    FW{{"nftables: tcp/8123<br/>from 10.42.0.0/16 only"}}
+    HA["home-assistant pod<br/>ns home-assistant, privileged PSA<br/>/config on local-path PVC"]
+    FW --> HA
+  end
+  subgraph ns[ns home-assistant, default-deny]
+    B["ha-backup CronJob<br/>restricted, Vault Agent pre-populate"]
+  end
+  V["Vault"]
+  D["Operator's Google Drive<br/>folder home-assistant"]
+  H1 --> C
+  H2 --> C
+  C -->|"Service home-assistant:8123<br/>(endpoint = node IP)"| FW
+  B -->|"reads /config/backups"| HA
+  V -.-> B
+  B -->|"age + rclone drive.file"| D
+```
+
+### AD-56 — Home Assistant runs on the host network of one node, closed to everything but the cluster's pods
+
+- **Binds:** `raspberry_deployment/apps/home-assistant/` (Namespace, PVC, Deployment, Service, ConfigMap), the `cloudflared` NetworkPolicy, rasp01's host firewall (AD-55 rule 1); FR-93, FR-94; NFR-23; AD-8, AD-51, AD-53.
+- **Prevents:** an HA that cannot see the home's devices; a second way into HA around the tunnel; forged client addresses in HA's logs and IP bans; HA held down by a sealed Vault after a power cut.
+- **Rule:**
+  1. **The pod.** One replica, `strategy: Recreate`, image `ghcr.io/home-assistant/home-assistant` pinned by tag and digest (upgrades are PRs). `hostNetwork: true` and `dnsPolicy: ClusterFirstWithHostNet`, because the water heater (Switcher, UDP broadcast) and the TVs (discovery) are found by LAN broadcast and multicast. `TZ=Asia/Jerusalem`. Liveness and readiness are HTTP on 8123 with timeouts sized for the Pi. Requests 250m CPU and 256Mi, limit 1Gi; `priorityClassName: home-important`. `allowPrivilegeEscalation: false`, capabilities dropped to the image's defaults minus everything discovery does not need, one capability added only with a measured reason (Epic 23 story 23.9). No Vault Agent: HA depends on nothing that a power cut leaves sealed.
+  2. **The node: rasp01**, by `nodeSelector`, with `/config` on a 5Gi `local-path` PVC. rasp02's SD card is the cluster's I/O bottleneck and Postgres already lives on rasp01. Losing rasp01 stops HA until it returns or a backup is restored on rasp02 (AD-58 rule 3).
+  3. **The namespace** `home-assistant` enforces PSA `privileged` (`warn` and `audit` at `baseline`), the only level that admits the host network, as `monitoring-host` does for node-exporter (AD-51 rule 4). It has a `default-deny` NetworkPolicy and explicit allows for its other pods (AD-51 rule 1), and the label `vault-injection: enabled` for the backup job only.
+  4. **Host firewall instead of a NetworkPolicy.** NetworkPolicy does not govern a host-network pod, and HA's port 8123 listens on rasp01's LAN address. An nftables rule on rasp01 (part of AD-55 rule 1's host firewall) accepts tcp/8123 only from the pod CIDR `10.42.0.0/16` and loopback, and drops it from everything else: the home network, the tailnet (which AD-53 rule 7 already narrows to ports 22 and 6443) and the internet. If Epic 23 story 23.1 measures that a cloudflared pod on rasp02 reaches rasp01's address masqueraded as rasp02's LAN address, the rule also accepts that one `/32`, and so does rule 5's trust list. The `cloudflared` NetworkPolicy's egress (AD-51 rule 3) gains rasp01's node address `/32` on 8123: the Service's endpoint is a node address, which the private-range exception would otherwise block.
+  5. **`configuration.yaml` is in git** (AD-58 rule 1) and sets `http.use_x_forwarded_for: true`, `http.trusted_proxies` to the pod CIDR (plus the measured `/32` of rule 4), `ip_ban_enabled: true` and `login_attempts_threshold: 5`. HA refuses a forwarded request from an untrusted proxy with HTTP 400, so a wrong list shows at once, in story 23.3's check.
+  6. **No LAN or tailnet route to the interface** (Q-16): no Traefik route, no NodePort, no headscale DNS record. First-time onboarding uses `kubectl port-forward`.
+- *Context:* the Owner's brief asks for the host network, a Recreate Deployment and a ClusterIP Service for cloudflared. Every other workload on the cluster is fenced by NetworkPolicy and runs at least `baseline`; the nodes had no host firewall in the 2026-11-03 assessment, and node hardening (AD-55 rule 1) is adding one.
+- *Alternatives:* a pod-network HA with Multus/macvlan on the LAN (rejected: a CNI addition on a live two-node cluster for one pod); a discovery relay (mDNS reflector, UDP forwarder) beside a pod-network HA (rejected: each device type needs its own relay, and the Switcher's broadcast protocol is not supported by common reflectors); a LAN path for local use without the internet (rejected for now, Q-16).
+- *Consequences:* HA is the one application whose network fence lives on the node, not in the cluster; the firewall rule is part of HA's deployment and of its runbook. A future second node for HA needs the same rule there.
+
+### AD-57 — Two hostnames: the interface behind Access, the AI endpoint behind a path allow-list and HA's own auth
+
+- **Binds:** the Cloudflare tunnel's public hostnames, Access applications, WAF custom rules and rate-limit rules for `ha.mayaffit.com` and `assist.mayaffit.com`; HA's users, its MCP Server integration and its exposed entities; `apps/home-assistant/README.md`; FR-93, FR-95, FR-96, FR-97, FR-98; NFR-16, NFR-23; AD-53.
+- **Prevents:** HA's interface reachable without the Owner's identity; AI clients with admin rights or with access to every device; the full HA API reachable on the host that has no Access; a password-guessing or token-guessing run against the AI endpoint; edge configuration that exists only in a dashboard and cannot be rebuilt.
+- **Rule:**
+  1. **`ha.mayaffit.com`** → `http://home-assistant.home-assistant.svc.cluster.local:8123`, an Access application limited to the operator's identity (as `grafana`, AD-53 rule 6), and `originRequest.access` with `required: true` (AD-53 rule 5). Behind it, HA's login with TOTP MFA for every human user.
+  2. **`assist.mayaffit.com`** → the same Service, **without Access**: AI clients cannot complete an interactive Access login, and a service token would be one more static secret in each client. Instead:
+     - a WAF custom rule blocks every request whose path is not on the allow-list: `/api/mcp`, `/.well-known/oauth-authorization-server`, `/auth/authorize`, `/auth/token`, `/auth/login_flow` and its sub-paths, `/auth/providers`, and the static assets HA's authorize page loads (`/frontend_latest/`, `/static/`, `/manifest.json`). The list is taken from a browser trace of the first Claude login (story 23.6) and then fixed to exactly what was used `[ASSUMPTION AA-21]`;
+     - rate limits per client address: 60 a minute on `/api/mcp`, 10 a minute on `/auth/*`, tuned after a week of use;
+     - HA's own authentication on every allowed request: OAuth (Claude's connector) or a long-lived access token, both of the AI user.
+     If an AI vendor publishes its egress ranges, `/api/mcp` may additionally be limited to them; this is decided in story 23.6, not assumed.
+  3. **The AI user.** One HA user, `ai-assistant`, **not** an administrator, with TOTP MFA, used for every AI client's login and tokens. One long-lived token per non-OAuth client, named by client and month; names, never values, are recorded in the README.
+  4. **Exposure is the allow-list of what AI can do.** HA's MCP server serves only entities exposed to Assist; "expose new entities" is off. The exposure follows PRD §4.22: the water heater first; the TVs; the Siemens appliances' **state only** (no start, program or power entities); the AC's power, mode and target temperature if it is integrated.
+  5. **Cutting access.** Deactivating `ai-assistant` invalidates its refresh tokens and long-lived tokens at once (FR-96); the second level is a WAF rule that blocks all of `assist.mayaffit.com`. Both are runbooks, drilled once.
+  6. **The Companion app** cannot complete an interactive Access login. It reaches `ha.mayaffit.com` through an Access policy that also admits a **client certificate** issued to the Owner's phone (Access mutual TLS; the app supports client certificates), so the door stays identity-gated with no LAN path. Once registered, notifications arrive through HA's push relay, which needs no inbound path. If the Cloudflare plan does not offer Access mutual TLS, the app is not used and the finish notifications of FR-98 go by email instead; story 23.10 decides which with the Owner.
+  7. **The edge is recorded.** The tunnel is remote-managed, so every hostname, Access application, WAF and rate-limit rule is written in `apps/home-assistant/README.md` with how to recreate and remove it; each change is approved by the Owner before it is made.
+- *Context:* HA ships an MCP server (streamable HTTP at `/api/mcp`) and an OAuth server whose client IDs are the clients' URLs (IndieAuth style), which is what Claude's custom connectors use. Echo's own MCP endpoint (AD-18) stays separate and unchanged: an AI client that wants both connects to both.
+- *Alternatives:* Access with a bypass policy for the MCP and OAuth paths (equivalent; rejected as harder to read than a block-all-but rule on a host with no other use); one hostname for both (rejected: the interface would lose Access, or AI clients could not log in); an MCP proxy in Echo's backend in front of HA (rejected: it would give Echo's backend a credential to the home and a path to the LAN, which AD-51 forbids).
+- *Consequences:* `assist.mayaffit.com` is, after the VPN coordinator, the second public hostname without Access (NFR-23 (d) amended); its protection is HA's authentication plus the edge rules, so HA's patch level matters, and image updates are part of the monthly routine (AD-55).
+
+### AD-58 — Home's configuration in git, a safety rule nobody can delete, backups through the shared pipeline
+
+- **Binds:** `apps/home-assistant/config/` (`configuration.yaml`, `packages/safety.yaml`, `packages/appliances.yaml`), the `ha-backup` CronJob, Vault path `secret/data/home-assistant-backup`, the operator's Drive folder `home-assistant`; FR-93, FR-94, FR-98; NFR-05, NFR-10 (c); AD-24, AD-55 rules 2 and 3.
+- **Prevents:** a water heater left on by a forgotten AI command, an edited automation or a restart; HA's configuration drifting from git; a backup on the same disk as the data; a backup that holds HA's credentials in clear off the node.
+- **Rule:**
+  1. **Configuration from git.** `configuration.yaml` and `packages/` come from a `configMapGenerator`, mounted read-only by `subPath`, so a change rolls the pod and HA's interface cannot edit them. What HA's interface creates (its own automations, scripts, scenes, integrations, users, tokens) lives in `/config` on the PVC, is HA's own data, and is covered by rule 3.
+  2. **The safety package** (`packages/safety.yaml`): an automation turns `switch.water_heater` off after it has been on for 90 minutes, whoever turned it on, and writes to the logbook; another, on HA start, gives a heater found on a fresh 90-minute window from the start, so a restart cannot keep it on indefinitely. Changing the 90 minutes is a PR.
+  3. **Backups (AD-24, AD-55 rule 2).** HA makes its own daily backup, encrypted with HA's backup key (held by the Owner in the password manager), kept 3 on the PVC. The `ha-backup` CronJob runs one hour later on rasp01 (the PVC is `local-path`), mounts `/config/backups` read-only, encrypts the newest backup with `age` to the recipient, and uploads it with rclone (`drive.file`, the separate backup OAuth client of AD-24) to the folder `home-assistant`, 14 daily and 8 weekly. Its Vault Agent runs pre-populate only; its rclone token comes from `secret/data/home-assistant-backup`. The job is restricted (non-root, read-only root, capabilities dropped) and egresses only to Vault and to the internet on 443 (AD-51 rule 1). AD-55 rule 3's "backup older than 26 h" alert includes it. A restore into a scratch pod is drilled once.
+  4. **Power cut (NFR-10 (c)).** HA's start does not depend on Vault, Postgres or the internet; only the backup job waits for Vault. HA is Ready within minutes of rasp01 booting, before Vault is unsealed.
+- *Alternatives:* restic to a server on rasp02 (rejected: a second backup system beside AD-24's, and rasp02's SD card is the weakest disk); HA's automations only in its interface (rejected: the safety rule could be deleted, including by an AI client with too much exposure); Vault for HA's integration secrets (rejected: HA stores them itself and cannot read them from Vault without a custom component, and a sealed Vault would then stop the home).
+- *Consequences:* HA's credentials leave the node only inside two layers of encryption (HA's backup key, then `age`). The Owner holds HA's backup key; losing it makes the backups unreadable, so it is in the password manager with the other recovery keys.
 
 ## 6. Consistency Conventions
 
@@ -2059,6 +2137,13 @@ routing/regions.txt                  # Geofabrik regions built into the tiles im
 | FR-90 Scan period | Proposed | `ActivityWorker`, `ActivityStore` window, `PUT /api/activity/window`, Settings → Email and calendar | AD-47 | 1 |
 | FR-91 A Contact's whole history | Proposed | `ContactHistoryReader`, `/api/activity/history`, `Dossier.tsx` | AD-47 | 1 |
 | FR-92 Suggestions from Other contacts | Proposed | `OtherContactsReader`, `OtherContactsStore`, `/api/other-contacts`, `model/otherContacts.ts`, `OtherContactsDialog.tsx` | AD-48 | 1 |
+| FR-93 The home in one place | Proposed | `raspberry_deployment/apps/home-assistant/`, rasp01 firewall rule, the `ha.` hostname and Access application | AD-56, AD-57 | H |
+| FR-94 The water heater never stays on | Proposed | `config/packages/safety.yaml` | AD-58 | H |
+| FR-95 AI clients control what the Owner exposes | Proposed | HA's MCP Server integration, user `ai-assistant`, the `assist.` hostname, WAF and rate-limit rules | AD-57 | H |
+| FR-96 Cut or rotate AI access | Proposed | `apps/home-assistant/README.md` runbooks | AD-57 rule 5 | H |
+| FR-97 The TVs | Proposed | HA integrations (Samsung Smart TV, SmartThings fallback, Android TV Remote, Google Cast) | AD-57 rule 4 | H |
+| FR-98 The Siemens appliances, status only | Proposed | HA's Home Connect integration, `config/packages/appliances.yaml` | AD-57 rules 4 and 6, AD-58 | H |
+| FR-99 The bedroom AC | Proposed | an HA integration chosen in story 23.11, or a later item | AD-57 rule 4 | H |
 | FR-67 Reviews from a scheduled Takeout on Drive | Proposed | `OptIns.Takeout`, `GoogleDriveTakeout`, `GoogleReviewsParser`, `TakeoutDriveService`, `TakeoutDriveWorker`, `/api/atlas/connections/google-drive`, the Google Drive tab | AD-40, AD-39 | 1 |
 | FR-60 Routes abroad | Proposed | `routing/regions.txt`, region outlines, per-region counts | AD-32 | R3 |
 
@@ -2070,7 +2155,7 @@ routing/regions.txt                  # Geofabrik regions built into the tiles im
 | NFR-02 Automated build and test | Planned | AD-22, AD-23 | 0 |
 | NFR-03 Sign-in does not decay | Planned | AD-26 | 0 |
 | NFR-04 Durable Owner state | Planned | AD-10, §4.4 | 0 |
-| NFR-05 Backup and restore | Proposed (interim manual off-node dump taken 2026-11-04) | AD-24 (Google Drive, `drive.file`), AD-55, AD-49 (backup role), AD-12 | 0 |
+| NFR-05 Backup and restore | Proposed (interim manual off-node dump taken 2026-11-04) | AD-24 (Google Drive, `drive.file`), AD-55, AD-49 (backup role), AD-12; AD-58 rule 3 for Home | 0; H for Home |
 | NFR-06 Docs match reality | Proposed | §13, §6 Docs convention (no AD) | 0 |
 | NFR-07 Owner isolation (hard gate) | Built for scoping; Proposed for tests and the gate | AD-3, AD-28, AD-49 (database-level tests) | 0 |
 | NFR-08 Encryption at rest | Partial | AD-11, AD-12, AD-50 (key ring wrapped now), AD-52 (k3s Secrets), AD-20 | 0–2 |
@@ -2088,7 +2173,7 @@ routing/regions.txt                  # Geofabrik regions built into the tiles im
 | NFR-20 Route matching stays home | Proposed | AD-32 (rules 3, 4, 7), AD-33 (rule 2), AD-7 | R1 |
 | NFR-21 Route quality fits the Pi | Proposed | AD-36, AD-33, AD-30 | R1 |
 | NFR-22 Database-enforced tenant isolation | Proposed | AD-49, AD-28 | security programme, wave 2 |
-| NFR-23 Platform hardening | Proposed | AD-50, AD-51, AD-52, AD-53, AD-55 | security programme, waves 1, 3 and 4 |
+| NFR-23 Platform hardening | Proposed | AD-50, AD-51, AD-52, AD-53, AD-55; AD-56 and AD-57 for Home's exceptions (Q-16) | security programme, waves 1, 3 and 4 |
 | NFR-24 Supply-chain hygiene | Proposed | AD-54, AD-22, AD-23 | security programme, waves 1 and 3 |
 | NFR-25 Security monitoring | Proposed | AD-55 (rule 3), AD-53 (API audit log), AD-52 (Vault audit device), AD-49 (pgaudit) | security programme, wave 3 |
 
@@ -2144,6 +2229,7 @@ routing/regions.txt                  # Geofabrik regions built into the tiles im
 | AA-18 | k3s's kube-router NetworkPolicy controller keeps kubelet probes working under a namespace default-deny, and honours `ipBlock.except`. Checked when the policies are applied; if probes fail, the node addresses are allowed on the probe ports only. | AD-51 |
 | AA-19 | The pinned Valhalla image runs as a non-root user (1001) with `/data` read-only and `/tmp` writable, since it writes nowhere else. *Checked locally on 2026-11-06* (the pinned 3.9.1 digest and the `il-20261029-r2` tiles, as 1001:1001 on a read-only root with every capability dropped and `no-new-privileges`): `/status` and a `/route` answer, and the probe's `python3` runs. Confirmed live by the route pod's readiness after the change. | AD-51 |
 | AA-20 | The tailscale subnet router works in userspace networking mode, without `NET_ADMIN` or `NET_RAW`, for the two host routes it still advertises (AD-53). | AD-51, AD-53 |
+| AA-21 | Home Assistant's MCP server and OAuth login work with Claude's custom connectors through the `assist.` path allow-list, and the paths that login needs can be listed exactly (PRD A-14). Checked by Epic 23 story 23.6 with a browser trace. Whether a cloudflared pod on rasp02 reaches rasp01's node address masqueraded is measured in story 23.1. | AD-56, AD-57 |
 
 ## 12. Open Questions
 
