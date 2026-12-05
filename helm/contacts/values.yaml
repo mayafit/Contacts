@@ -370,8 +370,15 @@ redis:
     # the kernel flush (<=~30s durability window, fine for sessions/tokens) so
     # Redis never blocks; the probes are relaxed so a transient AOF-rewrite stall
     # cannot kill a healthy instance.
+    # 2026-12-05: rasp02 restarted uncleanly on 2026-12-01 and cut the last AOF
+    # write in half; Redis 8 then refuses to load ("Bad file format ... at offset"),
+    # crashlooped for 4 days and took the backend down with it. A torn last write
+    # is the expected result of a power cut with appendfsync=no, so Redis may drop
+    # a corrupt tail of up to 4 KiB (one partial command; sessions and tokens only)
+    # and start. Anything larger still stops it, for a human to look at.
     extraFlags:
       - "--appendfsync no"
+      - "--aof-load-corrupt-tail-max-size 4096"
     livenessProbe:
       timeoutSeconds: 10
       periodSeconds: 15
