@@ -41,10 +41,19 @@ and the cluster's memory, exposure and backup decisions are made here.
    HA's users, integrations, exposure or automations.
 4. **A water heater never stays on.** The 90-minute auto-off lives in git, read-only to
    the UI and to AI, and survives restarts and restores.
-5. **No secret in git.** HA credentials are entered in HA's UI; Echo's HA token and
-   the backup job's credentials come from Vault (AD-52).
+5. **No secret in git.** HA credentials are entered in HA's UI; Echo's HA token comes
+   from Vault through the backend's Vault Agent; the backup job's rclone token is kept in
+   Vault and reaches it as a Secret the operator creates with the documented script
+   (AD-52 rule 2), because `home-assistant` must stay outside the Vault injector's
+   fail-closed webhook (AD-56 rule 3). Every token is replaced at least every 90 days.
 6. **HA must start on its own after a power cut**, without waiting for Vault (which
-   comes up sealed) or for the internet. The Home tab may wait; the home may not.
+   comes up sealed), the Vault injector, or the internet. The Home tab may wait; the
+   home may not.
+8. **Same deployment and hardening as the rest** (AD-51 to AD-55): GitOps through the
+   `apps` Kustomization, images pinned by digest and scanned, PSA and default-deny per
+   namespace, requests and limits everywhere, logs to Seq, alerts by email, a change
+   done only when the live object shows it. Where HA cannot meet a rule (host network,
+   root image), the exception and what replaces it are written in AD-56.
 7. **Ask before anything hard to undo:** DNS, tunnel hostnames, Access, WAF and
    rate-limit rules, the node firewall, deleting anything.
 
@@ -84,10 +93,10 @@ flowchart LR
 | `ha-config` PVC | same | rasp01, `local-path`, 5Gi | `/config` |
 | `ha-config-files` ConfigMap | same | mounted read-only | `configuration.yaml`, `packages/safety.yaml`, `packages/appliances.yaml` |
 | `home-assistant` Service | same | ClusterIP 8123 | its endpoint is rasp01's node address |
-| `ha-backup` CronJob | same | ns `home-assistant`, rasp01 | age-encrypts HA's own backups, uploads with rclone (AD-24); Vault Agent pre-populate only |
+| `ha-backup` CronJob | same | ns `home-assistant`, rasp01 | age-encrypts HA's own backups, uploads with rclone (AD-24); rclone token from the operator-created Secret `ha-backup-rclone` |
 | node firewall rule | rasp01 host (AD-55 rule 1) | nftables | tcp/8123 only from the pod CIDR (and rasp02 if measured, AD-56 rule 4) |
 | Home tab | Contacts: `src/entries/Home`, `/home` in `SiteShell` | Echo frontend | admin only; Devices, Activity, AI access, Health (AD-59 rule 6) |
-| Home module | Contacts: `HomeController`, `Infrastructure/Home` | Echo backend | `/api/home/*`; HA token from Vault `secret/data/contacts` `Home__AccessToken`; egress rasp01/32:8123 only |
+| Home module | Contacts: `HomeController`, `Infrastructure/Home` | Echo backend | `/api/home/*`; HA token from Vault `secret/data/contacts` `Home__AccessToken`; egress on 8123 to the HA Service IP and rasp01 only; live catalog in `apps/contacts/release.yaml` |
 | status lamp | Contacts + raspberry_deployment `status-agent` | Echo top bar | one more lamp, from Epic 22 |
 
 ## 4. Stories
@@ -128,6 +137,11 @@ Read-only, on the live cluster (no changes):
   (PRD A-15, AA-22). If not, stop and bring it to the Owner before 23.13.
 - [ ] How Echo's chart exposes backend NetworkPolicy egress and the rail entries today
   (where `/home` and the rasp01 `/32` go).
+- [ ] Whether the cloudflared fence (AD-51 rule 3) and the remote `remote-operator` role
+  (AD-53 rule 2) are live yet; the plan adds HA to each, now or when they land.
+- [ ] The capabilities HA's image init (s6-overlay) needs to start with `drop: [ALL]`,
+  measured in a scratch pod (AD-56 rule 1).
+- [ ] Trivy scan of the chosen HA image digest; no fixable Critical.
 
 **Done when** the findings are reported (in the PR or chat) and the Owner OKs the
 plan, including the node choice (rasp01 expected, AD-56 rule 2).
@@ -136,11 +150,13 @@ plan, including the node choice (rasp01 expected, AD-56 rule 2).
 
 #### 23.2 Namespace, storage and config files — Wave 1
 
-- [ ] `apps/home-assistant/namespace.yaml`: `home-assistant`; PSA `enforce: privileged`
-  (pinned version), `warn` and `audit: baseline` (AD-51 rule 4, as `monitoring-host`);
-  `vault-injection: enabled` (the backup job only).
-- [ ] `default-deny` NetworkPolicy and explicit allows for the backup job (AD-51 rule 1).
-  It does not govern the host-network HA pod; AD-56 rule 4 says what does.
+- [ ] `apps/home-assistant/kustomization.yaml` and `namespace.yaml`: `home-assistant`;
+  PSA `enforce: privileged` with `enforce-version` pinned, `warn` and `audit: baseline`
+  on `latest` (AD-51 rule 4, as `monitoring-host`; version labels as `contacts`).
+  **No** `vault-injection` label (AD-56 rule 3).
+- [ ] `default-deny` NetworkPolicy, DNS, and explicit allows for the backup job (AD-51
+  rule 1); a `LimitRange` with a default memory limit (AD-51 rule 7). The NetworkPolicy
+  does not govern the host-network HA pod; AD-56 rule 4 says what does.
 - [ ] `ha-config` PVC, 5Gi, `local-path`.
 - [ ] `configMapGenerator` for `config/configuration.yaml` and `config/packages/`, so
   a change rolls the pod.
@@ -149,20 +165,30 @@ plan, including the node choice (rasp01 expected, AD-56 rule 2).
 #### 23.3 Home Assistant running, reachable only from the tunnel's side — Wave 1
 
 - [ ] Deployment per AD-56 rule 1 (host network, `ClusterFirstWithHostNet`, rasp01,
-  `Recreate`, `TZ=Asia/Jerusalem`, probes on 8123, requests 250m/256Mi, limit 1Gi, no
-  privilege escalation, capabilities dropped except what discovery is measured to
-  need). ClusterIP Service `home-assistant:8123`.
+  `Recreate`, `TZ=Asia/Jerusalem`, probes on 8123, requests 250m/256Mi, limit 1Gi,
+  `priorityClassName: home-important`, seccomp `RuntimeDefault`, no privilege
+  escalation, `drop: [ALL]` plus only the measured capabilities, no service-account
+  token, no service links, no hostPID/IPC/hostPath; root and a writable root accepted
+  and commented in the manifest). Image by tag and digest. ClusterIP Service
+  `home-assistant:8123`.
 - [ ] `configuration.yaml` per AD-56 rule 5 (`trusted_proxies`, `ip_ban_enabled`,
   `login_attempts_threshold`, packages).
-- [ ] **Owner-approved node change:** the rasp01 firewall rule (AD-56 rule 4), recorded
-  with the command that removes it.
-- [ ] cloudflared's NetworkPolicy gains egress to rasp01's node address `/32` on 8123.
+- [ ] **Owner-approved node change:** the rasp01 firewall rule (AD-56 rule 4: pod CIDR,
+  `iifname "lo"`, and the measured rasp02 address if any), written into the
+  node-hardening runbook with the command that removes it, and persisted across
+  reboots.
+- [ ] cloudflared's egress on 8123 to the HA Service IP `/32` and rasp01's `/32`, in its
+  fence (AD-51 rule 3) if live, else recorded for when it lands.
+- [ ] `remote-operator` (AD-53 rule 2) covers `home-assistant` for `pods/portforward`, if
+  that role is live; the API audit log records each port-forward.
 - [ ] **Owner step:** onboarding through `kubectl port-forward` (no public or LAN path):
   create the Owner's HA user with a password from the password manager and TOTP MFA;
   location, time zone Asia/Jerusalem, metric units. The port-forward steps go into the
   README; they are also how all later setup work is done.
-- [ ] Checks: the pod is Ready; from a LAN device `http://<rasp01>:8123` does **not**
-  connect; a request with `X-Forwarded-For` from a pod on each node is accepted (no
+- [ ] Checks: the Flux `apps` Kustomization is Ready and the **live** objects match
+  (AD-55 rule 4); the pod is Ready and survives a pod delete; no PSA `baseline` warning
+  other than the host network and the measured capabilities; from a LAN device
+  `http://<rasp01>:8123` does **not** connect; a request with `X-Forwarded-For` from a pod on each node is accepted (no
   HTTP 400 "untrusted proxy"); rasp01 still has ≥ 15% memory headroom.
 
 ### Wave 2 — The edge (Owner, Cloudflare dashboard)
@@ -221,8 +247,17 @@ in `apps/home-assistant/README.md` (AD-57):
   key, kept 3 on the PVC; the key goes to the password manager.
 - [ ] `ha-backup` CronJob (AD-58 rule 3): after HA's backup, `age`-encrypts the newest
   backup and uploads it with rclone to the operator's Drive folder `home-assistant`;
-  14 daily and 8 weekly (AD-24). Vault Agent pre-populate only (AD-55 rule 2).
+  14 daily and 8 weekly (AD-24). Restricted securityContext, own ServiceAccount with no
+  token mounted, image pinned by digest, requests and limits, and no priority class
+  (a missed night is caught by the alert).
+- [ ] **Owner step:** the rclone token in Vault at `secret/data/home-assistant-backup`,
+  then the documented script creates the Secret `ha-backup-rclone` (AD-52 rule 2); the
+  script and the rotation order (Vault first, then the script) go in the README.
 - [ ] The "backup older than 26 h" alert (AD-55 rule 3) covers this job.
+- [ ] A Seq alert on repeated invalid-authentication or IP-ban lines in HA's log (AD-55
+  rule 3); the `assist.` WAF and rate-limit events join the monthly Access-log review.
+- [ ] Renovate tracks the HA and backup image digests (AD-54 rule 9); the README records
+  the 7-day patch window for a reachable Critical or High (AD-54 rule 4).
 - [ ] `apps/home-assistant/README.md` runbooks: restore (same node, and onto rasp02 if
   rasp01 is lost); rotate the AI user's token; cut AI access (deactivate
   `ai-assistant`; second level, block all of `assist.mayaffit.com` at the edge); after
@@ -236,6 +271,8 @@ in `apps/home-assistant/README.md` (AD-57):
 - [ ] The Epic 22 `status-agent` adds HA's pod readiness and the age of the newest
   `ha-backup` upload as a **Home** lamp in `ops:health`; the Echo top bar shows it
   (owner only, as the other lamps), and the Home tab's Health section reads the same.
+  The agent already reads pods cluster-wide; for the backup age it gets a Role with
+  `get`/`list` on `cronjobs` in `home-assistant` only, nothing broader.
 
 ### Wave 4b — The Home tab in Echo (Contacts; can start after 23.5)
 
@@ -256,7 +293,15 @@ in `apps/home-assistant/README.md` (AD-57):
   rule 4).
 - [ ] `Home__Enabled` switch (AD-7); HA errors in AD-9's envelope (`502`,
   `503 HOME_UNAVAILABLE`); actions logged without the token.
-- [ ] Backend NetworkPolicy egress gains rasp01's `/32` on 8123 only (AD-51 rule 2).
+- [ ] Backend NetworkPolicy egress on 8123 to the HA Service IP `/32` and rasp01's `/32`
+  only (AD-51 rule 2), templated in the chart, empty by default.
+- [ ] Chart: `home.devices` empty and `Home__Enabled: false` by default, both in
+  `values.schema.json`; `Home__AccessToken` added to the backend's Vault Agent template
+  list, with no value or default in any values file (AD-52 rules 1 and 2); the AD-51
+  rule 8 conformance check passes on the rendered chart; the chart version is bumped.
+- [ ] `raspberry_deployment` `apps/contacts/release.yaml`: the catalog and
+  `Home__Enabled: true`, validated against the chart's schema before merge, and the live
+  HelmRelease checked after (a values error leaves the old release running).
 - [ ] Tests: unit tests for the catalog check, the auto-off time left and the error
   mapping; an integration test with a fake HA; the isolation suite (NFR-07) gains
   "an invited user gets 404 on every `/api/home/*`".
@@ -351,6 +396,12 @@ Requires the appliances to work in the Home Connect app already.
 - [ ] HA's image is pinned by digest; capabilities beyond the default set are justified.
 - [ ] The backup job runs restricted (non-root, read-only root, capabilities dropped)
   and is fenced by the namespace's default-deny.
+- [ ] `home-assistant` has no `vault-injection` label; HA starts with the injector
+  scaled to 0 (checked once).
+- [ ] The rasp01 rule is in the node runbook, survives a reboot, and admits the kubelet's
+  probes (`lo`).
+- [ ] Every image is pinned by digest and Trivy-scanned; every token has a 90-day
+  replacement date in the password manager.
 
 ## 6. Delivery plan (PRs)
 
