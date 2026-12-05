@@ -23,7 +23,7 @@ Echo is not greenfield. Two Areas already run in production at https://contacts.
 
 The rest of this document works as follows:
 - The Glossary (§3) fixes the vocabulary.
-- Features (§4) nest globally numbered requirements, FR-01 to FR-76. FR-51 to FR-54 were added after the Owner's answers of 2026-10-28, so they sit in the section they belong to, not in id order. FR-55 to FR-60 (route quality, §4.12) follow them. FR-61 (roads travelled), FR-62 (rebuild from similar drives) and FR-63 (mark the way) were added to §4.12 on 2026-10-29. FR-64 to FR-67 (place reviews, §4.13), FR-68 to FR-71 (settings and appearance, §4.14) and FR-72 to FR-76 (flights, §4.15) were added on 2026-10-30. FR-93 to FR-99 (**Home**: Home Assistant and AI control of the home, §4.22; Epic 23) were added on 2026-12-05, with Q-16.
+- Features (§4) nest globally numbered requirements, FR-01 to FR-76. FR-51 to FR-54 were added after the Owner's answers of 2026-10-28, so they sit in the section they belong to, not in id order. FR-55 to FR-60 (route quality, §4.12) follow them. FR-61 (roads travelled), FR-62 (rebuild from similar drives) and FR-63 (mark the way) were added to §4.12 on 2026-10-29. FR-64 to FR-67 (place reviews, §4.13), FR-68 to FR-71 (settings and appearance, §4.14) and FR-72 to FR-76 (flights, §4.15) were added on 2026-10-30. FR-93 to FR-99 (**Home**: Home Assistant and AI control of the home, §4.22; Epic 23) were added on 2026-12-05, with Q-16; the same day the Owner asked for Home to be a tab of Echo like Contacts and Atlas, so FR-02 gained `/home` and FR-93 became the Home tab.
 - Cross-cutting quality requirements are NFR-01 to NFR-25 (§6). NFR-22 to NFR-25 (security hardening) were added on 2026-11-04, after the Owner's security decisions (Q-15), and NFR-01, NFR-05, NFR-07, NFR-08, NFR-16 and NFR-17 were updated with them.
 - Inferences are tagged `[ASSUMPTION]` and indexed in §13.
 - Technical "how" (mechanisms, storage, pipelines, remediation steps, and implementation details of Built behaviour such as error codes, scope names and thresholds) is in [prd-addendum.md](prd-addendum.md) for the architect.
@@ -209,7 +209,7 @@ The Owner can sign in with Google and reach every Area with one session.
 
 #### FR-02: Area shell — Built
 The Owner can switch between Areas from a left rail (a bottom bar on phones). `/` opens the last Area used.
-- Each Area has a stable route (`/contacts`, `/atlas`). A deep link opens the right Area.
+- Each Area has a stable route (`/contacts`, `/atlas`, and, proposed, `/home` for the admin only, FR-93). A deep link opens the right Area.
 
 #### FR-03: Echo branding — Proposed
 The Owner sees the product as **Echo**: in the shell, the signed-out home, the browser title and the assistant's self-description. The Areas keep their names.
@@ -985,15 +985,21 @@ Each suggestion says why it matched: an address already on the Contact, the same
 
 ### 4.22 Home: Home Assistant and AI Control of the Home (Proposed)
 
-On 2026-12-04 the Owner asked for a smart home on the same cluster: the water heater, the two TVs, the Siemens appliances and the bedroom AC, controlled from one place and by AI clients (Claude, Gemini, others) on request. **Home** is a third Area beside Contacts and Atlas, run on [Home Assistant](https://www.home-assistant.io/) (HA) in its own namespace, protected by the same platform rules (NFR-23, with the exceptions Q-16 records). HA is a separate application with its own users and login, not part of Echo's backend; Echo's plan owns its deployment, exposure, safety and backups. Home serves the **first Owner (the admin) only**; invited users have no access to it. The plan is Epic 23 (`docs/planning/epic-23-home-assistant.md`); the design is architecture AD-56 to AD-58.
+On 2026-12-04 the Owner asked for a smart home on the same cluster: the water heater, the two TVs, the Siemens appliances and the bedroom AC, controlled from one place and by AI clients (Claude, Gemini, others) on request. **Home** is a third Area beside Contacts and Atlas, run on [Home Assistant](https://www.home-assistant.io/) (HA) in its own namespace, protected by the same platform rules (NFR-23, with the exceptions Q-16 records). Like Contacts and Atlas, Home is a **tab in Echo's rail** (`/home`): the Owner sees and runs the home there, signed in to Echo as for the other Areas. HA does the device work behind it, as Google does for Contacts; HA's own interface is kept for rare setup work (adding an integration, a user or a device) and is not published. Home serves the **first Owner (the admin) only**; invited users do not see the tab, and its API refuses them. The plan is Epic 23 (`docs/planning/epic-23-home-assistant.md`); the design is architecture AD-56 to AD-58.
 
-#### FR-93: The home in one place, behind the same door — Proposed
-- The Owner opens HA at `https://ha.mayaffit.com`: Cloudflare Access (the Owner's identity only) first, then HA's own login with a password and a one-time code (TOTP).
-- There is no other way to HA's interface: no router port, no address on the home network or the tailnet (Q-16).
-- HA starts by itself after a power cut, without waiting for Vault or for the internet, and its automations run at home even when the internet is down.
+#### FR-93: The Home tab: the home in one place, behind the same door — Proposed
+The Owner opens **Home** from Echo's rail (`https://contacts.mayaffit.com/home`), behind the same Cloudflare Access and Echo sign-in as Contacts and Atlas. The tab shows:
+- **Devices**, by room: each device's state and its controls (the water heater on, off, or on for a set time, with the time left before the 90-minute auto-off; the TVs; the AC). The Siemens appliances show their state and the time left, with no controls (FR-98). The state refreshes while the tab is open.
+- **Activity:** what happened and who did it (the Owner from Echo, an AI client, an automation such as the auto-off), from HA's logbook.
+- **AI access:** what AI clients did recently and when they last acted, and the runbooks to cut or rotate their access (FR-96).
+- **Health:** HA running or not, its version, and the age of the last off-node backup.
+
+Setup work (adding an integration, pairing a TV, creating an HA user, choosing what AI may reach) is rare and stays in HA's own interface, which the operator opens through `kubectl port-forward` over the remote cluster access; the Home tab links to that runbook. HA's interface has **no public hostname** and no address on the home network or the tailnet (Q-16).
+
+HA starts by itself after a power cut, without waiting for Vault or for the internet, and its automations run at home even when the internet is down. The Home tab, like the rest of Echo, needs Echo running (and so Vault unsealed).
 
 #### FR-94: The water heater, and it never stays on — Proposed
-- The Owner turns the water heater (Switcher) on and off, and on for a set time, from HA.
+- The Owner turns the water heater (Switcher) on and off, and on for a set time, from the Home tab.
 - **Whoever turned it on, it turns off after 90 minutes.** The rule is part of the deployment, not of HA's editable settings, so neither the HA interface nor an AI client can remove it, and it holds across restarts and restores.
 
 #### FR-95: AI clients control what the Owner exposes — Proposed
@@ -1005,15 +1011,16 @@ On 2026-12-04 the Owner asked for a smart home on the same cluster: the water he
 #### FR-96: Cut or rotate AI access fast — Proposed
 - **Cut:** deactivating `ai-assistant` stops every AI client at once (seconds). A second level blocks all of `assist.mayaffit.com` at the edge.
 - **Rotate:** the Owner can replace an AI client's token without touching the others. Both are written down as runbooks and drilled once.
+- The Home tab shows what AI clients did recently and links to both runbooks. Echo cannot change AI access itself: that needs an HA administrator, and Echo's link to HA is deliberately not one (architecture AD-59).
 
 #### FR-97: The TVs — Proposed
-Both TVs (a Samsung and a TCL Google TV) have fixed addresses on the home network and are named by room. The Owner and AI clients can turn them on and off (the Samsung from off by Wake-on-LAN, or SmartThings if that fails), set the volume and open an app.
+Both TVs (a Samsung and a TCL Google TV) have fixed addresses on the home network and are named by room. The Owner (in the Home tab) and AI clients can turn them on and off (the Samsung from off by Wake-on-LAN, or SmartThings if that fails), set the volume and open an app.
 
 #### FR-98: The Siemens appliances, status only — Proposed
-The dishwasher and the washing machine (Home Connect) show their state in HA, and the Owner's phone is notified when a program finishes. AI clients can read their state but **cannot start them**; remote start comes only after the Owner has tested it and agreed.
+The dishwasher and the washing machine (Home Connect) show their state and the time left in the Home tab, and the Owner is emailed when a program finishes. AI clients can read their state but **cannot start them**; remote start comes only after the Owner has tested it and agreed.
 
 #### FR-99: The bedroom AC, if it can be reached — Proposed
-If the Tadiran AC has Wi-Fi and an app HA can integrate with, the Owner and AI clients can turn it on and off and set its mode and target temperature; the integration is chosen with the Owner before it is installed. If it has no Wi-Fi, it is recorded as a later item (an infrared blaster).
+If the Tadiran AC has Wi-Fi and an app HA can integrate with, the Owner (in the Home tab) and AI clients can turn it on and off and set its mode and target temperature; the integration is chosen with the Owner before it is installed. If it has no Wi-Fi, it is recorded as a later item (an infrared blaster).
 
 ## 5. Privacy Model
 
@@ -1055,7 +1062,7 @@ Privacy is a product pillar, not a compliance appendix. The requirements in §4.
 | **Geofabrik** (OpenStreetMap extracts, Proposed, FR-56, FR-60) | **Nothing about any Owner.** CI downloads the latest public map extract (Israel and Palestine, and later any region the operator adds; Geofabrik updates them daily) once a month to build the routing graph. The request comes from GitHub Actions, not from the cluster, and carries no user data. It is listed for completeness: road matching itself runs on Echo's cluster and sends nothing out (NFR-20). | Monthly, from CI | Operator only: remove a region from the build list |
 | **AI clients used with Home** (Anthropic for Claude, Google for Gemini, others the Owner connects; Proposed, FR-95) | The names and states of the HA devices the Owner exposes, and the Owner's requests to change them. Nothing from Contacts or Atlas. | Only while the Owner uses that client with HA | Expose fewer devices; deactivate `ai-assistant` (FR-96) |
 | **BSH Home Connect** (Proposed, FR-98) | HA's requests for the Siemens appliances' state, with the Owner's Home Connect login | While the integration is set up | Remove the integration |
-| **HA's mobile push relay** (Nabu Casa; Proposed, FR-98) | The text of HA's notifications to the Owner's phone (for example "The dishwasher has finished") | When a notification is sent | Do not install the Companion app |
+| **Email for HA's notifications** (Proposed, FR-98) | The text of a notification to the Owner (for example "The dishwasher has finished"), sent through the Owner's mail provider | When a notification is sent | Remove the notification from `packages/appliances.yaml` |
 | **Samsung SmartThings** (Proposed, FR-97, fallback only) | The Samsung TV's power commands and state, with the Owner's Samsung login | Only if Wake-on-LAN does not work and SmartThings is added | Remove the integration |
 
 **Never shared:** face data (T4), stored tokens and secrets, or an Owner's whole data set in bulk to any party, apart from the encrypted backups above. Route tracks are never sent to a hosted routing or map-matching API (NFR-20). **No Owner's data is ever shared with another Owner.**
@@ -1126,7 +1133,7 @@ Privacy is a product pillar, not a compliance appendix. The requirements in §4.
 | **R1: Routes MVP** (an Atlas track parallel to Phase 1) | Car trips on the roads | FR-55 (all types assessed); FR-61 (roads travelled and the road filter); FR-62 and FR-63 (rebuild from similar drives, mark the way); FR-56 and FR-57 for drive and bus or taxi transit, Israel map data only, without the MCP and Assistant tools or re-matching on a new map data version; FR-58 without accepting a Matched Route below the threshold; NFR-20, NFR-21 | It needs the `EchoService` scheme and CI image builds of Phase 0 (architecture AD-3, AD-22); if Phase 0 has not delivered them when R1 starts, R1 builds them itself (decided, architecture §12). Exit: the first Owner's drives in Israel are drawn on roads; the spike on the Pi confirms the AD-36 budget; NFR-20 and NFR-21 pass; the two-Owner isolation gate (NFR-07) and the round-robin fairness test (NFR-18) cover the route service |
 | **R2: Routes on foot and bike** | Every matchable type; insights; the rest of R1's features | FR-56 for ride, walk, run and hike; FR-57's MCP and Assistant tools and re-matching on a new map data version; FR-58's "Use this route" below the threshold; photos placed on the Matched Route; FR-59 | Matched foot and bike routes are rejected by the Owner in ≤ 10% of the cases they review (the SM-3 measure applied to routes) |
 | **R3: Routes abroad** | Coverage | FR-60 | The regions added on demand (Q-13) are matched; the rest are flagged "outside map coverage" |
-| **H: Home** (a platform track parallel to the others; Epic 23; added 2026-12-05) | The home under the Owner's and AI's control | FR-93 to FR-99; NFR-05 and NFR-23 for Home (Q-16). In waves: 0 discovery, 1 HA on the cluster, 2 the edge, 3 the water heater and AI access, 4 backups and the status lamp, 5 TVs, Siemens and the AC, 6 close-out | `ha.mayaffit.com` works behind Access and HA's MFA; `assist.mayaffit.com/api/mcp` answers 401 without credentials and blocks every other path; Claude turns the water heater on and off and the 90-minute auto-off works; TVs and Siemens are connected as planned; the AC is done or recorded as later; an encrypted off-node backup has been restored |
+| **H: Home** (a platform track parallel to the others; Epic 23; added 2026-12-05) | The home under the Owner's and AI's control | FR-93 to FR-99; NFR-05 and NFR-23 for Home (Q-16). In waves: 0 discovery, 1 HA on the cluster, 2 the edge, 3 the water heater and AI access, 4 backups and the status lamp, 4b the Home tab, 5 TVs, Siemens and the AC, 6 close-out | the Home tab in Echo shows and controls the home, for the admin only; `assist.mayaffit.com/api/mcp` answers 401 without credentials and blocks every other path; Claude turns the water heater on and off and the 90-minute auto-off works; TVs and Siemens are connected as planned; the AC is done or recorded as later; an encrypted off-node backup has been restored |
 | **Gate: beyond the invited circle** | Opening up | NFR-19 Google verification and CASA | Not scheduled. Required before anyone outside the invited circle is admitted, or before the user count nears 100 |
 
 ### 8.1 In Scope for the Next Release (Phases 0 and 1)
@@ -1231,7 +1238,8 @@ Privacy is a product pillar, not a compliance appendix. The requirements in §4.
     - **An off-node backup of the database was taken on 2026-11-04**, before any change. The automated nightly encrypted job remains required (NFR-05).
 16. **Q-16. How Home is exposed and protected. — Decided (2026-12-05), at the Owner's request to protect Home the way the other applications are protected; the Owner can reverse any point.** Home Assistant needs the host network to see the home's devices (broadcast discovery), which rules out `restricted` and `baseline` pod security and NetworkPolicy for its pod, and AI clients cannot complete a Cloudflare Access login. Decided:
     - **No LAN or tailnet path to HA's interface** (as AD-53 rule 4 for everything else): a node firewall rule admits HA's port only from the cluster's pods, so the only way in is the tunnel. *Cost:* while the internet is down the interface cannot be opened, but HA's automations (the water-heater auto-off included) keep running at home. *Reverse* by widening the node rule to the home network if local access without internet becomes worth more.
-    - **The interface (`ha.`) is behind Access**, checked at the origin, like `contacts` and `gg`, plus HA's own login with MFA.
+    - **The Owner's interface is Echo's Home tab**, behind the same Access and Echo sign-in as Contacts and Atlas (the Owner asked for this on 2026-12-05). HA's own interface has **no public hostname**; setup work uses `kubectl port-forward`. Echo's backend reaches HA as a **non-admin** HA user, with its own list of allowed devices and actions, so a compromise of Echo cannot change HA's users, integrations or what AI may reach. *Reverse* by publishing `ha.mayaffit.com` behind Access if setup through port-forward proves too awkward.
+    - **The Siemens finish notifications go by email**, not through the HA Companion app, which would need its own public way in.
     - **The AI endpoint (`assist.`) is the second exception to "Access everywhere"** after the VPN coordinator: a path allow-list at the edge, rate limits, and HA's own OAuth or token for a non-admin user.
     - **HA's namespace enforces `privileged` pod security**, as the node-exporter's does, with `baseline` warnings, minimal capabilities and no privilege escalation; the namespace's other pods (the backup job) are default-deny and restricted.
     - **Backups go the way of NFR-05**: encrypted with `age`, to the operator's Google Drive, 14 daily and 8 weekly (the brief asked for 7 copies; the shared policy keeps more).
@@ -1258,4 +1266,5 @@ Privacy is a product pillar, not a compliance appendix. The requirements in §4.
 - **A-11** (FR-55, FR-56): the quality thresholds (the score below which a route needs improvement, the per-type straight-jump lengths) and the 0.7 confidence threshold are starting values for each Owner to tune. They were chosen against the first Owner's production measurements of 2026-10-28. For example, Google Timeline drives have 0.94 points per km and Sports Tracker rides about 91.
 - **A-12** (FR-56, NFR-21): a self-hosted routing engine can match sparse drives (points about 440 m and 60 s apart) on a Raspberry Pi within the NFR-21 budget, for the first Owner's history and a handful of smaller ones (A-10). The architecture's numbers are estimates until a spike on the Pi measures them (architecture AD-32, AD-36).
 - **A-13** (FR-56): OpenStreetMap's road network in Israel is complete enough that a confident match is almost always the road actually driven. Where it is not, the confidence check and the Owner's revert (FR-58) are the safeguards.
+- **A-15** (FR-93): HA's REST and WebSocket APIs give a non-admin user enough to read states and the logbook (with the user behind each action) and to call the allowed services, so Echo needs no HA admin token. Checked in Epic 23 story 23.1.
 - **A-14** (FR-95): HA's built-in MCP server and its OAuth login work with Claude's custom connectors through a path allow-list at the edge, and the paths that login needs can be listed exactly. Checked by Epic 23 story 23.6 with a browser trace of the first login.
