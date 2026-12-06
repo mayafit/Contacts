@@ -23,6 +23,12 @@ export const selectIsAuthenticated = (state: RootState) =>
   selectAuthState(state)?.isAuthenticated || false;
 
 /**
+ * Select whether the Home area is on for this signed-in Owner (Epic 23)
+ */
+export const selectHomeEnabled = (state: RootState): boolean =>
+  selectAuthState(state)?.homeEnabled === true && selectIsAuthenticated(state);
+
+/**
  * Select access token
  */
 export const selectAccessToken = (state: RootState) => selectAuthState(state)?.accessToken;
