@@ -351,19 +351,41 @@ flowchart LR
 
 #### 23.15 Discovery: what HA lets `echo` see, rooms, duplicates, the vacuum — Wave 7
 
-- [ ] With `echo`'s token, check over HA's WebSocket API that a non-admin user can list
-  the area, device and entity registries and `subscribe_entities` (AA-23). Record the
-  answer; if not, the directory uses `/api/states` and Echo-side rooms (AD-59 rule 4).
-- [ ] List today's devices and the domains they bring; mark which tiles merge (the
-  living-room Samsung with "TV – סלון" Cast, the bedroom Android TV with its Cast) and
-  which entities are system entities to leave out.
-- [ ] **Owner step:** in HA (port-forward), create the areas (Living room, Bedroom,
-  Bathroom / second floor, Safe room, Kitchen…) and assign each device. Two minutes;
-  the agent gives the exact clicks.
+- [x] With `echo`'s token, check over HA's WebSocket API that a non-admin user can list
+  the area, device and entity registries and `subscribe_entities` (AA-23). **Confirmed
+  2026-12-06:** the area, device, entity and floor registries, `get_states`,
+  `subscribe_entities` and `history/history_during_period` all answer for `echo`. The
+  directory uses the registries (AD-59 rule 4); no fallback is needed.
+- [x] List today's devices and the domains they bring (2026-12-06):
+  - **Areas in HA:** Living Room, Kitchen, Bedroom, Mamad, second floor. No floors.
+  - **Devices with an area:** Samsung 7 Series 65" (Living Room; `media_player` +
+    `remote`), TP-Link M9Plus router (Living Room; speeds and WAN status), Switcher Touch
+    (second floor; `switch.water_heater`, power, current, shutdown time), HP Color
+    LaserJet M283fdw (Mamad, twice: see merges), TCL bedroom TV (Bedroom; Android TV
+    `media_player` + `remote`).
+  - **Devices with no area:** "TV – סלון" and "PartnerTV BOX" (two Partner TV boxes,
+    Cast), "חדר שינה" (the bedroom TCL's Cast).
+  - **Whole-home, not devices:** `weather.home`, the Sun's next dawn/dusk/rise/set, HA's
+    Backup sensors, `person.*`, `todo.shopping_list`, `tts.*`, `conversation.*`,
+    `zone.home`, the two safety automations. The strip uses weather, sunset and the
+    router's WAN status; Health uses the Backup sensors; the rest stays out.
+  - **Domains Echo could control today:** `switch` (1), `media_player` (5), `remote` (2).
+    Everything else present is read-only by the fence or out.
+  - **Merges:** the printer appears as two HA devices, the `ipp` one (status and five
+    cartridge sensors) and the `hp_printer` one (levels, pages, status); the tile is the
+    `hp_printer` device and the `ipp` one is merged into it. The bedroom TCL's Cast
+    entity merges into its Android TV device. The Partner TV boxes are their own devices
+    (set-top boxes, not the Samsung): each is a separate tile in its room.
+  - **Left out by rule:** `diagnostic` and disabled entities (the router's counters, the
+    printer's dates and page counters, the Sun's internals) appear only in the device's
+    detail view, never as tiles.
+- [ ] **Owner step:** in HA (port-forward), assign the three devices with no area: "TV –
+  סלון" and "חדר שינה" (Cast), and "PartnerTV BOX" to the room it is in. The other
+  devices and the areas are already set.
 - [ ] **Owner step:** the Dreame X50's model code from the Dreamehome app (device →
   settings → about). The agent checks it against the pinned version of the community
   `dreame_vacuum` integration's device list and records supported / not supported.
-- [ ] Report: the domains present, the merge list, and AA-23's answer.
+- [x] Report: the domains present, the merge list, and AA-23's answer (above).
 
 #### 23.16 The directory, the fence and the Owner's choices (backend) — Wave 7
 

@@ -2373,7 +2373,7 @@ routing/regions.txt                  # Geofabrik regions built into the tiles im
 | AA-20 | The tailscale subnet router works in userspace networking mode, without `NET_ADMIN` or `NET_RAW`, for the two host routes it still advertises (AD-53). | AD-51, AD-53 |
 | AA-21 | Home Assistant's MCP server and OAuth login work with Claude's custom connectors through the `assist.` path allow-list, and the paths that login needs can be listed exactly (PRD A-14). Checked by Epic 23 story 23.6 with a browser trace. Whether a cloudflared pod on rasp02 reaches rasp01's node address masqueraded is measured in story 23.1. | AD-56, AD-57 |
 | AA-22 | An HA user who is not an administrator can read states and the logbook and call the catalog's services through HA's REST and WebSocket APIs, so the Home module needs no admin token (PRD A-15). Checked in Epic 23 story 23.1 against the pinned HA version. | AD-59 |
-| AA-23 | An HA user who is not an administrator can list HA's area, device and entity registries and subscribe to entity changes over the WebSocket API, so the Home module can discover devices without an admin token. Checked by Epic 23 story 23.15 before the directory is built; if not, the directory falls back to `/api/states` plus the Owner's room assignments in `home.device_prefs`. | AD-59 rule 4 |
+| AA-23 | An HA user who is not an administrator can list HA's area, device and entity registries and subscribe to entity changes over the WebSocket API, so the Home module can discover devices without an admin token. Confirmed by Epic 23 story 23.15 (2026-12-06): `echo` lists the area, device, entity and floor registries and receives `subscribe_entities` events, so the directory needs no fallback. | AD-59 rule 4 |
 
 ## 12. Open Questions
 
