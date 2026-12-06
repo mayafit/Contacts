@@ -71,6 +71,16 @@ public class HomeOptions
     /// <summary>Home Assistant user ids for the activity feed</summary>
     public HomeUsers Users { get; set; } = new();
 
-    /// <summary>The device catalog</summary>
+    /// <summary>How long the registries and states read over the WebSocket are reused (seconds, 1 to 300)</summary>
+    public int DirectoryCacheSeconds { get; set; } = 10;
+
+    /// <summary>How long one WebSocket command may take (seconds)</summary>
+    public int SocketCommandTimeoutSeconds { get; set; } = 10;
+
+    /// <summary>
+    /// The device catalog of the first Home release. It is retired as a source of devices (the
+    /// directory discovers them); a device listed here that the directory finds counts as
+    /// control-enabled until the Owner's choices say otherwise, so today's water heater keeps working.
+    /// </summary>
     public List<HomeDeviceConfig> Devices { get; set; } = new();
 }

@@ -62,6 +62,12 @@ public class HomeActionRequest
 /// <summary>A device state as Home Assistant reports it (the parts Echo reads)</summary>
 public record HaState(string EntityId, string State, DateTimeOffset? LastChanged, IReadOnlyDictionary<string, JsonElement> Attributes);
 
+/// <summary>One recorded state of an entity</summary>
+public record HaHistoryPoint(DateTimeOffset At, string State);
+
+/// <summary>A picture fetched from Home Assistant</summary>
+public record HaImage(string ContentType, byte[] Bytes);
+
 /// <summary>A logbook line as Home Assistant reports it</summary>
 public record HaLogbookEntry(
     DateTimeOffset When,

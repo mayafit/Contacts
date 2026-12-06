@@ -18,8 +18,14 @@ public record OwnerSettingsDoc(JsonElement Json, DateTime? UpdatedAt);
 /// <summary>Reads and writes the Owner's settings documents</summary>
 public class OwnerSettingsService
 {
-    /// <summary>The kinds of settings kept</summary>
+    /// <summary>The kinds the browser may read and write as it likes, through <c>/api/settings/{kind}</c></summary>
     public static readonly HashSet<string> Kinds = new(StringComparer.Ordinal) { "ui", "segments" };
+
+    /// <summary>
+    /// Kinds only a module reads and writes, after validating the document itself (AD-59 rule 1): the
+    /// Home module's choices and shortcuts. The generic settings endpoint refuses them.
+    /// </summary>
+    public static readonly HashSet<string> InternalKinds = new(StringComparer.Ordinal) { "home", "home-shortcuts" };
 
     /// <summary>The largest document kept (UTF-8 bytes)</summary>
     public const int MaxBytes = 64 * 1024;
@@ -89,7 +95,7 @@ public class OwnerSettingsService
 
     private static void Check(string kind)
     {
-        if (!Kinds.Contains(kind))
+        if (!Kinds.Contains(kind) && !InternalKinds.Contains(kind))
         {
             throw new ArgumentException($"Unknown settings kind: {kind}");
         }

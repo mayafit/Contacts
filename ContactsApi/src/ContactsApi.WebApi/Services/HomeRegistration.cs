@@ -34,6 +34,13 @@ public static class HomeRegistration
             })
             .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
         services.AddScoped<HomeService>();
+
+        // v2 (story 23.16): the discovered directory, the fence, and the Owner's choices
+        services.TryAddSingleton<IHomeAssistantSocketFactory, HomeAssistantSocketFactory>();
+        services.AddSingleton<HomeDirectory>();
+        services.AddSingleton<HomeFence>();
+        services.TryAddScoped<IHomePrefsStore, OwnerHomePrefsStore>();
+        services.AddScoped<HomeV2Service>();
         return services;
     }
 }

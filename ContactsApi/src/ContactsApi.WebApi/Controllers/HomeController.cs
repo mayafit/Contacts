@@ -17,22 +17,17 @@ namespace ContactsApi.WebApi.Controllers;
 /// </summary>
 [ApiController]
 [Route("api/home")]
-public class HomeController : ControllerBase
+public class HomeController : HomeControllerBase
 {
     private const int DefaultActivityHours = 24;
 
     private readonly HomeService _home;
-    private readonly HomeOptions _options;
-    private readonly AdminEmails _admin;
-    private readonly ILogger<HomeController> _logger;
 
     /// <summary>Creates the controller</summary>
     public HomeController(HomeService home, HomeOptions options, AdminEmails admin, ILogger<HomeController> logger)
+        : base(options, admin, logger)
     {
         _home = home;
-        _options = options;
-        _admin = admin;
-        _logger = logger;
     }
 
     /// <summary>The state of every device in the catalog</summary>
@@ -96,52 +91,4 @@ public class HomeController : ControllerBase
             throw new HomeInvalidInputException("The body is not valid JSON.");
         }
     }
-
-    /// <summary>
-    /// Checks the caller, runs the operation and maps its errors: unknown device or action or a
-    /// value out of range to 400, Home Assistant down to 503, Home Assistant's own error to 502.
-    /// </summary>
-    private async Task<IActionResult> Run<T>(Func<string, Task<T>> operation)
-    {
-        var gate = Gate(out var owner);
-        if (gate != null)
-        {
-            return gate;
-        }
-
-        try
-        {
-            return Ok(ApiResponse<T>.SuccessResponse(await operation(owner)));
-        }
-        catch (HomeInvalidInputException ex)
-        {
-            return Fail(StatusCodes.Status400BadRequest, "INVALID_INPUT", ex.Message);
-        }
-        catch (HomeUnavailableException)
-        {
-            return Fail(StatusCodes.Status503ServiceUnavailable, "HOME_UNAVAILABLE", "Home Assistant is not reachable right now.");
-        }
-        catch (HomeUpstreamException ex)
-        {
-            _logger.LogWarning("Home Assistant failed a request with HTTP {Status}", ex.StatusCode);
-            return Fail(StatusCodes.Status502BadGateway, "HOME_UPSTREAM_ERROR", "Home Assistant refused the request.");
-        }
-    }
-
-    /// <summary>401 without a session; 404 when the module is off or the caller is not an admin</summary>
-    private IActionResult? Gate(out string owner)
-    {
-        owner = HttpContext.OwnerId() ?? string.Empty;
-        if (owner.Length == 0)
-        {
-            return Fail(StatusCodes.Status401Unauthorized, "SESSION_EXPIRED", "Your Google session expired. Please sign in again.");
-        }
-
-        return _options.Enabled && _admin.IsAdmin(HttpContext.UserEmail())
-            ? null
-            : Fail(StatusCodes.Status404NotFound, "NOT_FOUND", "Not found.");
-    }
-
-    private ObjectResult Fail(int status, string code, string message) =>
-        StatusCode(status, ApiResponse<object>.ErrorResponse(code, message));
 }

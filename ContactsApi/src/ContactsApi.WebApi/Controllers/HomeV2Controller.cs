@@ -1,0 +1,133 @@
+/**
+ * @fileoverview Home REST API v2 (Epic 23 story 23.16, AD-59 rule 6): the discovered home, fenced
+ * actions, history, the Owner's choices and artwork. Admin only: anyone else, and every caller
+ * while the module is off, gets 404, before any input is parsed. It lives beside the v1 catalog
+ * endpoints until story 23.18 moves the web app over.
+ * @module ContactsApi.WebApi.Controllers
+ */
+using System.Globalization;
+using System.Text.Json;
+using ContactsApi.Infrastructure.Home;
+using ContactsApi.WebApi.Services;
+using Microsoft.AspNetCore.Mvc;
+
+namespace ContactsApi.WebApi.Controllers;
+
+/// <summary>The Home module's v2 endpoints under <c>/api/home/v2</c></summary>
+[ApiController]
+[Route("api/home/v2")]
+public class HomeV2Controller : HomeControllerBase
+{
+    private const int DefaultHistoryHours = 24;
+    private const int MaxActionBody = 4096;
+    private const int MaxPrefsBody = 64 * 1024;
+
+    private readonly HomeV2Service _home;
+
+    /// <summary>Creates the controller</summary>
+    public HomeV2Controller(HomeV2Service home, HomeOptions options, AdminEmails admin, ILogger<HomeV2Controller> logger)
+        : base(options, admin, logger)
+    {
+        _home = home;
+    }
+
+    /// <summary>Rooms, devices with their entities and allowed actions, and whole-home data; <c>?includeHidden=true</c> adds the hidden devices</summary>
+    [HttpGet("state")]
+    public Task<IActionResult> State([FromQuery] string? includeHidden = null) =>
+        Run(owner => _home.GetStateAsync(owner, ParseFlag(includeHidden), HttpContext.RequestAborted));
+
+    /// <summary>Runs one fenced action on one entity and returns the device re-read</summary>
+    [HttpPost("entities/{entityId}/actions/{action}")]
+    [RequestSizeLimit(MaxActionBody)]
+    public Task<IActionResult> Act(string entityId, string action) =>
+        Run(async owner => await _home.ActAsync(owner, entityId, action, await ReadJsonAsync(MaxActionBody), HttpContext.RequestAborted));
+
+    /// <summary>A downsampled series for one entity; <c>?hours=</c> 1 to 48, default 24</summary>
+    [HttpGet("history/{entityId}")]
+    public Task<IActionResult> History(string entityId, [FromQuery] string? hours = null) =>
+        Run(owner => _home.GetHistoryAsync(owner, entityId, ParseHours(hours), HttpContext.RequestAborted));
+
+    /// <summary>The Owner's choices (names, rooms, hidden, order, control, merge groups)</summary>
+    [HttpGet("prefs")]
+    public Task<IActionResult> GetPrefs() => Run(owner => _home.GetPrefsAsync(owner, HttpContext.RequestAborted));
+
+    /// <summary>Replaces the Owner's choices; the document is validated here (the generic settings endpoint refuses this kind)</summary>
+    [HttpPut("prefs")]
+    [RequestSizeLimit(MaxPrefsBody)]
+    public Task<IActionResult> PutPrefs() =>
+        Run(async owner => await _home.SavePrefsAsync(owner,
+            await ReadJsonAsync(MaxPrefsBody) ?? throw new HomeInvalidInputException("A JSON body is required."), HttpContext.RequestAborted));
+
+    /// <summary>The artwork of one entity, fetched from Home Assistant's own picture path for it</summary>
+    [HttpGet("entities/{entityId}/image")]
+    public Task<IActionResult> Image(string entityId) =>
+        RunResult(async owner =>
+        {
+            var image = await _home.GetImageAsync(owner, entityId, HttpContext.RequestAborted);
+            Response.Headers.CacheControl = "private, max-age=60";
+            Response.Headers.XContentTypeOptions = "nosniff";
+            Response.Headers.ContentSecurityPolicy = "default-src 'none'; sandbox";
+            return File(image.Bytes, image.ContentType);
+        });
+
+    /// <summary>The <c>includeHidden</c> value, parsed after the admin gate: absent or false, or true</summary>
+    private static bool ParseFlag(string? value) => value switch
+    {
+        null or "false" => false,
+        "true" => true,
+        _ => throw new HomeInvalidInputException("includeHidden must be true or false.")
+    };
+
+    /// <summary>The hours value, parsed after the admin gate so a bad value is a 400 only for an admin</summary>
+    private static int ParseHours(string? hours)
+    {
+        if (hours == null)
+        {
+            return DefaultHistoryHours;
+        }
+
+        return int.TryParse(hours, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value) && value is >= 1 and <= HomeV2Service.MaxHistoryHours
+            ? value
+            : throw new HomeInvalidInputException($"hours must be 1 to {HomeV2Service.MaxHistoryHours}.");
+    }
+
+    /// <summary>
+    /// The optional JSON body (at most <paramref name="max"/> bytes, depth 8), read here and not by model
+    /// binding so that a caller who is not an admin gets 404 even with a malformed body
+    /// </summary>
+    private async Task<JsonElement?> ReadJsonAsync(int max)
+    {
+        using var buffer = new MemoryStream();
+        var chunk = new byte[4096];
+        int read;
+        while ((read = await Request.Body.ReadAsync(chunk, HttpContext.RequestAborted)) > 0)
+        {
+            if (buffer.Length + read > max)
+            {
+                throw new HomeInvalidInputException("The body is too large.");
+            }
+
+            buffer.Write(chunk, 0, read);
+        }
+
+        if (buffer.Length == 0)
+        {
+            return null;
+        }
+
+        if (!Request.HasJsonContentType())
+        {
+            throw new HomeInvalidInputException("The body must be JSON (Content-Type: application/json).");
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(buffer.ToArray(), new JsonDocumentOptions { MaxDepth = 8 });
+            return doc.RootElement.Clone();
+        }
+        catch (JsonException)
+        {
+            throw new HomeInvalidInputException("The body is not valid JSON.");
+        }
+    }
+}

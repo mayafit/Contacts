@@ -104,7 +104,85 @@ public class HomeAssistantClient
         return Str(doc.RootElement, "version");
     }
 
-    private async Task<HttpResponseMessage?> SendAsync(HttpMethod method, string path, HttpContent? content, CancellationToken ct, bool allowNotFound = false)
+    /// <summary>
+    /// One entity's recorded states between two moments (the minimal history form: state and time),
+    /// oldest first, thinned to at most <paramref name="maxPoints"/> points
+    /// </summary>
+    public async Task<IReadOnlyList<HaHistoryPoint>> GetHistoryAsync(
+        string entityId, DateTimeOffset start, DateTimeOffset end, int maxPoints, CancellationToken ct = default)
+    {
+        var path = "api/history/period/" + Uri.EscapeDataString(Iso(start))
+            + "?filter_entity_id=" + Uri.EscapeDataString(entityId)
+            + "&end_time=" + Uri.EscapeDataString(Iso(end))
+            + "&minimal_response&no_attributes";
+        using var res = await SendAsync(HttpMethod.Get, path, null, ct);
+        using var doc = await ReadJsonAsync(res!, ct);
+        var points = new List<HaHistoryPoint>();
+        if (doc.RootElement.ValueKind == JsonValueKind.Array && doc.RootElement.GetArrayLength() > 0
+            && doc.RootElement[0].ValueKind == JsonValueKind.Array)
+        {
+            foreach (var e in doc.RootElement[0].EnumerateArray())
+            {
+                if (Time(e, "last_changed") is { } at && Str(e, "state") is { } state)
+                {
+                    points.Add(new HaHistoryPoint(at, state));
+                }
+            }
+        }
+
+        if (points.Count <= maxPoints)
+        {
+            return points;
+        }
+
+        var step = (double)(points.Count - 1) / (maxPoints - 1);
+        return Enumerable.Range(0, maxPoints).Select(i => points[(int)Math.Round(i * step)]).ToList();
+    }
+
+    /// <summary>
+    /// A picture from Home Assistant: JPEG, PNG or WebP only, at most <paramref name="maxBytes"/>.
+    /// The path must already have passed <see cref="HomeImagePath"/>; it is checked again here and
+    /// the request goes to the configured base address only (no redirects). Null when the answer is
+    /// not an acceptable picture.
+    /// </summary>
+    public async Task<HaImage?> GetImageAsync(string path, int maxBytes, CancellationToken ct = default)
+    {
+        if (!HomeImagePath.IsAllowed(path))
+        {
+            return null;
+        }
+
+        using var res = await SendAsync(HttpMethod.Get, path.TrimStart('/'), null, ct, allowNotFound: true, HttpCompletionOption.ResponseHeadersRead);
+        if (res == null)
+        {
+            return null;
+        }
+
+        var type = res.Content.Headers.ContentType?.MediaType?.ToLowerInvariant();
+        if (type is not ("image/jpeg" or "image/png" or "image/webp") || res.Content.Headers.ContentLength > maxBytes)
+        {
+            return null;
+        }
+
+        await using var stream = await res.Content.ReadAsStreamAsync(ct);
+        using var bytes = new MemoryStream();
+        var buffer = new byte[16 * 1024];
+        int read;
+        while ((read = await stream.ReadAsync(buffer, ct)) > 0)
+        {
+            if (bytes.Length + read > maxBytes)
+            {
+                return null;
+            }
+
+            bytes.Write(buffer, 0, read);
+        }
+
+        return new HaImage(type, bytes.ToArray());
+    }
+
+    private async Task<HttpResponseMessage?> SendAsync(HttpMethod method, string path, HttpContent? content, CancellationToken ct, bool allowNotFound = false,
+        HttpCompletionOption completion = HttpCompletionOption.ResponseContentRead)
     {
         if (string.IsNullOrWhiteSpace(_options.AccessToken))
         {
@@ -120,7 +198,7 @@ public class HomeAssistantClient
         {
             using (request)
             {
-                response = await _http.SendAsync(request, HttpCompletionOption.ResponseContentRead, ct);
+                response = await _http.SendAsync(request, completion, ct);
             }
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or OperationCanceledException && !ct.IsCancellationRequested)
