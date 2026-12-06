@@ -410,8 +410,8 @@ flowchart LR
 
 #### 23.18 The new Home tab — Wave 7
 
-- [ ] **Owner step:** approve the mockup (`home-ai-first-mockup.html`) or list the
-  changes; the build follows the approved version.
+- [x] **Owner step:** approve the mockup (`home-ai-first-mockup.html`) or list the
+  changes; the build follows the approved version. Approved as is, 2026-12-06.
 - [ ] Layout (AD-59 rule 8): the whole-home strip (weather, sunset, internet), Home
   brief, Needs attention, Shortcuts, rooms as tile grids, the device sheet (bottom sheet
   on a phone, side panel on a desktop), Activity, AI access, Health; the Ask Home bar is
