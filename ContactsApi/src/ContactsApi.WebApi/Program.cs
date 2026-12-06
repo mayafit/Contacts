@@ -83,6 +83,8 @@ builder.Services.AddHttpClient("gemini", c =>
     c.BaseAddress = new Uri("https://generativelanguage.googleapis.com/");
     c.Timeout = TimeSpan.FromSeconds(90);
 });
+// Home (Epic 23, AD-59): Home Assistant as Echo's own non-admin user; off unless Home__Enabled
+builder.Services.AddHomeModule(builder.Configuration);
 // Atlas: PostgreSQL (Database__ConnectionString from Vault); without it Atlas
 // stays off and the rest of the app works as before
 // Row-level security (AD-49): the owner scope, its interceptor on every DbContext, and the
@@ -380,6 +382,26 @@ if (allowlist.IsConfigured)
 else
 {
     Log.Warning("Sign-in allowlist ({Key}) is empty or missing: nobody can sign in, and existing sessions are refused", "Echo__AllowedEmails");
+}
+
+// Admin allowlist (Epic 22): operator-only features (system status bar, on-demand
+// Grafana, Home). Fail-closed: when empty the features are hidden for everyone.
+var admins = app.Services.GetRequiredService<AdminEmails>();
+if (admins.IsConfigured)
+{
+    Log.Information("Admin allowlist: {Count} addresses", admins.Count);
+}
+else
+{
+    Log.Information("Admin allowlist ({Key}) is empty or missing: operator-only features are hidden for everyone", "Echo__AdminEmails");
+}
+
+var homeOptions = app.Services.GetRequiredService<ContactsApi.Infrastructure.Home.HomeOptions>();
+if (homeOptions.Enabled)
+{
+    Log.Information("Home is enabled: {Devices} devices in the catalog, token {TokenState}",
+        app.Services.GetRequiredService<ContactsApi.Infrastructure.Home.HomeCatalog>().Devices.Count,
+        string.IsNullOrWhiteSpace(homeOptions.AccessToken) ? "MISSING (Home__AccessToken)" : "set");
 }
 
 try
