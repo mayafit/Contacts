@@ -15,6 +15,7 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end }}
 
 {{- /* The agent template of /vault/secrets/env: the annotation and the AD-49 agent config render the same */ -}}
+{{- /* Every key of the Vault path is exported, so Home__AccessToken (Epic 23) needs no line of its own: it renders when the key exists in secret/data/contacts and is simply absent otherwise (Home then reports HOME_UNAVAILABLE). */ -}}
 {{- define "backend.vaultEnvTemplate" -}}
 {{`{{ with secret "`}}{{ .Values.vault.kvPath }}{{`" }}`}}
 {{`{{ range $k, $v := .Data.data }}`}}
