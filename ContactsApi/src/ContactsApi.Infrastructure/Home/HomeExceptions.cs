@@ -13,6 +13,15 @@ public class HomeUnavailableException : Exception
     }
 }
 
+/// <summary>Home Assistant refused the access token; retrying with the same token cannot succeed (503 HOME_UNAVAILABLE)</summary>
+public class HomeAuthRefusedException : HomeUnavailableException
+{
+    /// <summary>Creates the error</summary>
+    public HomeAuthRefusedException() : base("Home Assistant refused the access token.")
+    {
+    }
+}
+
 /// <summary>Home Assistant answered with an error status (502)</summary>
 public class HomeUpstreamException : Exception
 {

@@ -72,7 +72,7 @@ public abstract class HomeControllerBase : ControllerBase
     }
 
     /// <summary>401 without a session; 404 when the module is off or the caller is not an admin</summary>
-    private IActionResult? Gate(out string owner)
+    protected IActionResult? Gate(out string owner)
     {
         owner = HttpContext.OwnerId() ?? string.Empty;
         if (owner.Length == 0)

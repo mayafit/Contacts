@@ -22,13 +22,84 @@ public class HomeV2Controller : HomeControllerBase
     private const int MaxActionBody = 4096;
     private const int MaxPrefsBody = 64 * 1024;
 
+    private static readonly TimeSpan LiveWriteTimeout = TimeSpan.FromSeconds(15);
+
     private readonly HomeV2Service _home;
+    private readonly HomeLiveFeed _live;
 
     /// <summary>Creates the controller</summary>
-    public HomeV2Controller(HomeV2Service home, HomeOptions options, AdminEmails admin, ILogger<HomeV2Controller> logger)
+    public HomeV2Controller(HomeV2Service home, HomeLiveFeed live, HomeOptions options, AdminEmails admin, ILogger<HomeV2Controller> logger)
         : base(options, admin, logger)
     {
         _home = home;
+        _live = live;
+    }
+
+    /// <summary>
+    /// Allow-listed changes to the visible devices as Server-Sent Events (<c>text/event-stream</c>), admin only.
+    /// Events: <c>hello</c> and <c>status</c> (<c>{connected}</c>), <c>entity</c> (a patch of one entity),
+    /// <c>refresh</c> (re-read <c>/state</c>), and a comment line every <c>Home:LiveHeartbeatSeconds</c>.
+    /// The gate runs first: 401 without a session, 404 for anyone else; 429 when too many streams are open.
+    /// </summary>
+    [HttpGet("live")]
+    public async Task<IActionResult> Live()
+    {
+        var denied = Gate(out var owner);
+        if (denied != null)
+        {
+            return denied;
+        }
+
+        var ct = HttpContext.RequestAborted;
+        HomeLiveSubscription? subscription;
+        try
+        {
+            subscription = await _live.AttachAsync(owner, ct);
+        }
+        catch (OperationCanceledException)
+        {
+            return new EmptyResult();
+        }
+
+        if (subscription == null)
+        {
+            Response.Headers.RetryAfter = "30";
+            return Fail(StatusCodes.Status429TooManyRequests, "RATE_LIMITED", "Too many live streams are open.");
+        }
+
+        using (subscription)
+        {
+            Response.StatusCode = StatusCodes.Status200OK;
+            Response.ContentType = "text/event-stream; charset=utf-8";
+            Response.Headers.CacheControl = "no-cache";
+            Response.Headers["X-Accel-Buffering"] = "no";
+            Response.Headers.XContentTypeOptions = "nosniff";
+            try
+            {
+                var heartbeat = _live.Heartbeat;
+                var connected = subscription.Connected ? "true" : "false";
+                var seconds = ((int)heartbeat.TotalSeconds).ToString(CultureInfo.InvariantCulture);
+                await WriteLiveAsync($"retry: 5000\n\nevent: hello\ndata: {{\"connected\":{connected},\"heartbeatSeconds\":{seconds}}}\n\n", ct);
+                await foreach (var e in subscription.ReadAllAsync(heartbeat, ct))
+                {
+                    await WriteLiveAsync(e.IsHeartbeat ? ": keepalive\n\n" : $"event: {e.Name}\ndata: {e.Data}\n\n", ct);
+                }
+            }
+            catch (Exception ex) when (ex is OperationCanceledException or IOException or ObjectDisposedException)
+            {
+                // The client left (or stopped reading for too long)
+            }
+        }
+
+        return new EmptyResult();
+    }
+
+    private async Task WriteLiveAsync(string text, CancellationToken ct)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(LiveWriteTimeout);
+        await Response.WriteAsync(text, timeout.Token);
+        await Response.Body.FlushAsync(timeout.Token);
     }
 
     /// <summary>Rooms, devices with their entities and allowed actions, and whole-home data; <c>?includeHidden=true</c> adds the hidden devices</summary>

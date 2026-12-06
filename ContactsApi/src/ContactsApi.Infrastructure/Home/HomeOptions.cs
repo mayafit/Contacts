@@ -77,6 +77,27 @@ public class HomeOptions
     /// <summary>How long one WebSocket command may take (seconds)</summary>
     public int SocketCommandTimeoutSeconds { get; set; } = 10;
 
+    /// <summary>How many live streams (<c>GET /api/home/v2/live</c>) may be open at once, across all callers (1 to 20)</summary>
+    public int LiveMaxClients { get; set; } = 5;
+
+    /// <summary>Seconds between heartbeat comments on an idle live stream (1 to 55; Cloudflare closes idle streams after about 100)</summary>
+    public int LiveHeartbeatSeconds { get; set; } = 25;
+
+    /// <summary>Seconds the Home Assistant connection stays open after the last live stream closed (1 to 600)</summary>
+    public int LiveIdleSeconds { get; set; } = 60;
+
+    /// <summary>Events queued per live stream before a slow client is told to refresh and its queue is reset (4 to 1024)</summary>
+    public int LiveClientQueue { get; set; } = 64;
+
+    /// <summary>First wait, in milliseconds, before reconnecting to Home Assistant; it doubles up to the maximum, with jitter</summary>
+    public int LiveReconnectBaseMilliseconds { get; set; } = 1000;
+
+    /// <summary>Longest wait, in milliseconds, between reconnect attempts</summary>
+    public int LiveReconnectMaxMilliseconds { get; set; } = 60000;
+
+    /// <summary>Seconds between re-reads of the Owner's choices and the visible devices while a stream is open (1 to 300)</summary>
+    public int LiveViewRefreshSeconds { get; set; } = 10;
+
     /// <summary>
     /// The device catalog of the first Home release. It is retired as a source of devices (the
     /// directory discovers them); a device listed here that the directory finds counts as

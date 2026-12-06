@@ -41,6 +41,10 @@ public static class HomeRegistration
         services.AddSingleton<HomeFence>();
         services.TryAddScoped<IHomePrefsStore, OwnerHomePrefsStore>();
         services.AddScoped<HomeV2Service>();
+
+        // Live updates (story 23.17): one shared WebSocket to Home Assistant, opened only while a stream is open
+        services.AddSingleton<HomeLiveFeed>();
+        services.AddHostedService<HomeLiveFeedHost>();
         return services;
     }
 }

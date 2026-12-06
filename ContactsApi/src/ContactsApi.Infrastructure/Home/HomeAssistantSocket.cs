@@ -185,7 +185,7 @@ public sealed class HomeAssistantSocket : IHomeAssistantSocket
                 return;
             case "auth_invalid":
                 logger.LogError("Home Assistant refused the access token (Home__AccessToken); Home is unavailable until it is replaced");
-                throw new HomeUnavailableException("Home Assistant refused the access token.");
+                throw new HomeAuthRefusedException();
             default:
                 throw new HomeUnavailableException("Home Assistant answered the authentication unexpectedly.");
         }
