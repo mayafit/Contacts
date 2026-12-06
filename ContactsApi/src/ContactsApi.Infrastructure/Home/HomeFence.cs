@@ -213,8 +213,8 @@ public sealed partial class HomeFence
     /// <exception cref="HomeRateLimitedException">Another action on this entity ran less than two seconds ago</exception>
     public void TakeSlot(string entityId)
     {
-        var now = _time.GetTimestamp();
-        var window = (long)(MinInterval.TotalSeconds * _time.TimestampFrequency);
+        var now = _time.GetUtcNow().UtcTicks;
+        var window = MinInterval.Ticks;
         while (true)
         {
             if (!_lastAction.TryGetValue(entityId, out var last))
@@ -227,7 +227,8 @@ public sealed partial class HomeFence
                 continue;
             }
 
-            if (now - last < window)
+            var gap = now - last;
+            if (gap >= 0 && gap < window)
             {
                 throw new HomeRateLimitedException();
             }

@@ -17,6 +17,8 @@ public sealed class FakeHomeAssistant : HttpMessageHandler
 
     public Dictionary<string, string> States { get; } = new();
     public string Logbook { get; set; } = "[]";
+    public string History { get; set; } = "[[]]";
+    public Dictionary<string, (string ContentType, byte[] Body)> Binary { get; } = new();
     public HttpStatusCode? FailWith { get; set; }
     public Exception? Throw { get; set; }
     public HashSet<string> FailEntities { get; } = new();
@@ -45,6 +47,18 @@ public sealed class FakeHomeAssistant : HttpMessageHandler
         }
 
         var path = request.RequestUri.AbsolutePath;
+        if (Binary.TryGetValue(path, out var binary))
+        {
+            var image = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(binary.Body) };
+            image.Content.Headers.ContentType = new MediaTypeHeaderValue(binary.ContentType);
+            return image;
+        }
+
+        if (path.StartsWith("/api/history/period/", StringComparison.Ordinal))
+        {
+            return Json(History);
+        }
+
         if (path.StartsWith("/api/states/", StringComparison.Ordinal))
         {
             var entity = Uri.UnescapeDataString(path["/api/states/".Length..]);

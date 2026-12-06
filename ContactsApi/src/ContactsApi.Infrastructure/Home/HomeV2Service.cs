@@ -120,8 +120,17 @@ public class HomeV2Service
         _fence.TakeSlot(plan.Entity.EntityId);
         _logger.LogInformation("Home action {Action} on {EntityId} by Owner {OwnerId}", action, plan.Entity.EntityId, owner);
         await _client.CallServiceAsync(plan.Call, ct);
-        var after = await BuildAsync(owner, fresh: true, ct);
-        return ToDto(after.FindDevice(plan.Device.Id) ?? plan.Device);
+        try
+        {
+            var after = await BuildAsync(owner, fresh: true, ct);
+            return ToDto(after.FindDevice(plan.Device.Id) ?? plan.Device);
+        }
+        catch (Exception ex) when (ex is HomeUnavailableException or HomeUpstreamException)
+        {
+            // The action already happened; a failed re-read must not look like a failed action
+            _logger.LogWarning(ex, "Home action {Action} on {EntityId} ran but the device could not be re-read", action, plan.Entity.EntityId);
+            return ToDto(plan.Device);
+        }
     }
 
     /// <summary>A downsampled series for one visible entity</summary>

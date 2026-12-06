@@ -37,10 +37,10 @@ public class HomeV2Controller : HomeControllerBase
         Run(owner => _home.GetStateAsync(owner, ParseFlag(includeHidden), HttpContext.RequestAborted));
 
     /// <summary>Runs one fenced action on one entity and returns the device re-read</summary>
-    [HttpPost("entities/{entityId}/actions/{action}")]
+    [HttpPost("entities/{entityId}/actions/{actionName}")]
     [RequestSizeLimit(MaxActionBody)]
-    public Task<IActionResult> Act(string entityId, string action) =>
-        Run(async owner => await _home.ActAsync(owner, entityId, action, await ReadJsonAsync(MaxActionBody), HttpContext.RequestAborted));
+    public Task<IActionResult> Act(string entityId, string actionName) =>
+        Run(async owner => await _home.ActAsync(owner, entityId, actionName, await ReadJsonAsync(MaxActionBody), HttpContext.RequestAborted));
 
     /// <summary>A downsampled series for one entity; <c>?hours=</c> 1 to 48, default 24</summary>
     [HttpGet("history/{entityId}")]
