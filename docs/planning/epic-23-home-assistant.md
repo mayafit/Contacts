@@ -390,7 +390,7 @@ flowchart LR
 #### 23.16 The directory, the fence and the Owner's choices (backend) — Wave 7
 
 - [ ] `HomeDirectory`: devices from HA's registries, grouped by area, system entities
-  out, HA-hidden and disabled entities out, merged per `home.device_prefs` (AD-59
+  out, HA-hidden and disabled entities out, merged per the Owner's `home` document (AD-59
   rule 4). The configured catalog (`home.devices`) is retired. The water heater's time
   left becomes the lower of its Switcher shutdown-time sensor and 90 minutes minus the
   time on since `last_changed`. `config` and `diagnostic` entities are read-only; a
@@ -400,8 +400,10 @@ flowchart LR
   integration services, each entity's own limits (`source_list`, `hvac_modes`,
   `min_temp`/`max_temp`, `supported_features`, vacuum segment ids), one action per
   entity per 2 s; everything outside → `400 INVALID_INPUT`, no HA call.
-- [ ] Migration: schema `home`, `device_prefs` (name, room, hidden, order, merge group)
-  and `shortcuts` (23.21); RLS and backups as the other schemas (AD-49, AD-24).
+- [ ] The Owner's choices: an Owner settings document of kind `home` (name, room, hidden,
+  order, control on, merge group), validated by the Home module and written only through
+  `/api/home/prefs`; the generic settings endpoint refuses the kind (AD-59 rule 1). No new
+  schema.
 - [ ] API (AD-59 rule 6): `GET /state` (rooms, devices, capabilities, allowed actions,
   attention inputs), `POST /entities/{entityId}/actions/{action}`,
   `GET /history/{entityId}`, `GET/PUT /prefs`, `GET /entities/{entityId}/image` (AD-59

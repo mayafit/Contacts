@@ -17,9 +17,12 @@ the Dreame X50 robot vacuum connected.
    services in code (`HomeFence`). Locks, alarms, gates, scripts, scenes, automations and
    unreviewed kinds are refused. This replaces AD-59's former rule that only devices listed
    in chart values were reachable.
-2. **Echo stores presentation choices.** A small `home` schema keeps the Owner's names,
-   rooms, hidden devices, merges and shortcuts. This replaces AD-59's former "no schema"
-   rule; device state is still never copied.
+2. **Echo stores presentation choices.** The Owner's names, rooms, hidden devices, merges
+   and shortcuts are Owner settings documents (kinds `home` and `home-shortcuts`, AD-41),
+   validated and written only by the Home module. A separate `home` schema was considered
+   and dropped the same day: it would need its own roles, migrations and backup entries for
+   one small document. This replaces AD-59's former "no schema" rule; device state is
+   still never copied.
 3. **Ask Home: the AI proposes, the Owner confirms.** Gemini turns words into answers or
    action cards; nothing changes without a tap. Echo's Assistant and MCP endpoint still get
    no Home tools, so autonomous AI control stays with HA's MCP server and its kill switch.
