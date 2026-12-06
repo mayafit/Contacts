@@ -29,9 +29,14 @@ the Dreame X50 robot vacuum connected.
 5. **Shortcuts run only on a tap; Echo runs no schedules.** Schedules stay HA automations.
 6. **Live updates by one backend WebSocket to HA and Server-Sent Events to the tab**,
    replacing 5-second polling.
-7. **The vacuum through the community `dreame_vacuum` integration**, pinned and reviewed,
-   only if the X50's exact model code is supported; Matter (about 4 entities) and
+7. **The vacuum through the community `dreame_vacuum` integration**, vendored at a pinned
+   commit in git (no HACS) and reviewed, only if the X50's exact model code is supported; Matter (about 4 entities) and
    Valetudo (firmware flashing) were rejected.
+
+8. **Hardening from the design review (same day).** The fence allows exact service pairs
+   with typed bodies and a single-entity target; integration settings (`config`,
+   `diagnostic` entities) and new devices start read-only; the heater timer is capped at
+   90 minutes; action cards are written by Echo from the stored actions, not by the model.
 
 ## Superseded
 
