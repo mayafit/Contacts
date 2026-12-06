@@ -38,7 +38,7 @@ public sealed class SecurityTestHost : IAsyncDisposable
     public HttpClient Client { get; private set; } = null!;
     public IServiceProvider Services => _app.Services;
 
-    private SecurityTestHost(string? allowedEmails, bool development)
+    private SecurityTestHost(string? allowedEmails, bool development, IDictionary<string, string?>? extraConfig, Action<IServiceCollection>? extraServices)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
@@ -50,6 +50,11 @@ public sealed class SecurityTestHost : IAsyncDisposable
             [AllowedEmails.ConfigKey] = allowedEmails,
             ["Frontend:BaseUrl"] = PublicOrigin
         });
+        if (extraConfig != null)
+        {
+            builder.Configuration.AddInMemoryCollection(extraConfig);
+        }
+
         // The levels of appsettings.json (Serilog overrides Microsoft.AspNetCore to Warning)
         builder.Logging.ClearProviders();
         builder.Logging.SetMinimumLevel(LogLevel.Trace);
@@ -77,6 +82,8 @@ public sealed class SecurityTestHost : IAsyncDisposable
             DevelopmentOrigins = new[] { "http://localhost:3002" },
             IsDevelopment = development
         });
+        services.AddHomeModule(builder.Configuration);
+        extraServices?.Invoke(services);
         services.AddControllers().AddApplicationPart(typeof(AuthController).Assembly);
 
         _app = builder.Build();
@@ -91,18 +98,19 @@ public sealed class SecurityTestHost : IAsyncDisposable
         _app.MapPost("/api/mcp", () => Results.Ok(new { mcp = true }));
     }
 
-    public static async Task<SecurityTestHost> StartAsync(string? allowedEmails = "owner@example.com", bool development = false)
+    public static async Task<SecurityTestHost> StartAsync(string? allowedEmails = "owner@example.com", bool development = false,
+        IDictionary<string, string?>? config = null, Action<IServiceCollection>? services = null)
     {
-        var host = new SecurityTestHost(allowedEmails, development);
+        var host = new SecurityTestHost(allowedEmails, development, config, services);
         await host._app.StartAsync();
         host.Client = host._app.GetTestServer().CreateClient();
         return host;
     }
 
     /// <summary>A browser request: the jar's cookies, and the app's own headers on state-changing calls</summary>
-    public async Task<HttpResponseMessage> SendAsync(HttpMethod method, string url, bool appHeaders = true)
+    public async Task<HttpResponseMessage> SendAsync(HttpMethod method, string url, bool appHeaders = true, HttpContent? content = null)
     {
-        using var request = new HttpRequestMessage(method, url);
+        using var request = new HttpRequestMessage(method, url) { Content = content };
         var cookie = Cookies.Header();
         if (cookie.Length > 0)
         {
