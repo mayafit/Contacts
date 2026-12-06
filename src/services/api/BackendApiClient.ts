@@ -39,6 +39,13 @@ import type {
   VisitPlaceResult,
 } from '../../entries/Contacts/atlas/types';
 import type { Flight } from '../../entries/Contacts/atlas/flights';
+import type {
+  HomeActionBody,
+  HomeActivity,
+  HomeDevice,
+  HomeHealth,
+  HomeState,
+} from '../../entries/Contacts/home/types';
 
 /** One ingest batch */
 export type AtlasIngest = Omit<ParsedData, 'source'> & {
@@ -365,6 +372,8 @@ interface ContactsResponse {
  */
 interface AuthStatusResponse {
   isAuthenticated: boolean;
+  /** True only when the Home module is on and the Owner is admin (Epic 23) */
+  homeEnabled?: boolean;
   user?: {
     id: string;
     email: string;
@@ -835,6 +844,49 @@ export class BackendApiClient {
         },
       ),
       'Failed to delete the label',
+    );
+  }
+
+  // ===================================
+  // Home (Home Assistant devices, activity, health; Epic 23)
+  // ===================================
+
+  /** Every catalogued device with its current state */
+  async homeState(): Promise<HomeState> {
+    return unwrap(await this.request<HomeState>('/home/state'), 'Home state failed');
+  }
+
+  /** What happened in the last `hours` hours, newest first */
+  async homeActivity(hours = 24): Promise<HomeActivity> {
+    const h = Math.min(168, Math.max(1, Math.trunc(hours)));
+    return unwrap(
+      await this.request<HomeActivity>(`/home/activity?hours=${h}`),
+      'Home activity failed',
+    );
+  }
+
+  /** Home Assistant reachability, version and last backup */
+  async homeHealth(): Promise<HomeHealth> {
+    return unwrap(await this.request<HomeHealth>('/home/health'), 'Home health failed');
+  }
+
+  /**
+   * Runs one allowed action on a device; resolves to the device as re-read after it.
+   * @param deviceId - Catalog id (never a Home Assistant entity id)
+   * @param action - Action name, e.g. turn_on_with_timer
+   * @param body - Action parameters (minutes, volume, source, mode, temperature)
+   */
+  async homeAction(
+    deviceId: string,
+    action: string,
+    body: HomeActionBody = {},
+  ): Promise<HomeDevice> {
+    return unwrap(
+      await this.request<HomeDevice>(
+        `/home/devices/${encodeURIComponent(deviceId)}/actions/${encodeURIComponent(action)}`,
+        { method: 'POST', body: JSON.stringify(body) },
+      ),
+      'Home action failed',
     );
   }
 

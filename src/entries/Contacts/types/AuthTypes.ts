@@ -33,6 +33,8 @@ export interface AuthState {
   error: AppError | null;
   /** Computed authentication status */
   isAuthenticated: boolean;
+  /** The Home area is on and this Owner may use it (Epic 23); false when unknown */
+  homeEnabled?: boolean;
 }
 
 /**

@@ -365,6 +365,7 @@ export class GoogleContactsService {
   static async checkAuthStatus(): Promise<
     APIResponse<{
       isAuthenticated: boolean;
+      homeEnabled?: boolean;
       user?: { id: string; email: string; name: string; profilePicture?: string };
     }>
   > {
@@ -390,6 +391,7 @@ export class GoogleContactsService {
         success: true,
         data: {
           isAuthenticated: status.isAuthenticated,
+          homeEnabled: status.homeEnabled === true,
           user: status.user
             ? {
                 id: status.user.id,
