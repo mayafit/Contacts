@@ -983,20 +983,23 @@ With the Owner's opt-in (read-only access to Other contacts, asked once by a new
 
 Each suggestion says why it matched: an address already on the Contact, the same phone number, the same name in any order ("Abergel Edna" is Edna Abergel), or an address that spells the name. A name shared by more than one Contact suggests nothing, and the list says how many were left out for that reason. Automated senders (no-reply, notifications, relay addresses with long numbers, booking and social-network relays) are never suggested. A dismissed suggestion does not come back unless it changes; **Show dismissed** brings them all back. Nothing is written to Other contacts, and nothing of it is kept but the dismissed suggestions.
 
-### 4.22 Home: Home Assistant and AI Control of the Home (Proposed)
+### 4.22 Home: Home Assistant and AI Control of the Home (Proposed; FR-93 built for one device)
 
 On 2026-12-04 the Owner asked for a smart home on the same cluster: the water heater, the two TVs, the Siemens appliances and the bedroom AC, controlled from one place and by AI clients (Claude, Gemini, others) on request. **Home** is a third Area beside Contacts and Atlas, run on [Home Assistant](https://www.home-assistant.io/) (HA) in its own namespace, protected by the same platform rules (NFR-23, with the exceptions Q-16 records). Like Contacts and Atlas, Home is a **tab in Echo's rail** (`/home`): the Owner sees and runs the home there, signed in to Echo as for the other Areas. HA does the device work behind it, as Google does for Contacts; HA's own interface is kept for rare setup work (adding an integration, a user or a device) and is not published. Home serves the **first Owner (the admin) only**; invited users do not see the tab, and its API refuses them. The plan is Epic 23 (`docs/planning/epic-23-home-assistant.md`); the design is architecture AD-56 to AD-58.
 
-#### FR-93: The Home tab: the home in one place, behind the same door — Proposed
-The Owner opens **Home** from Echo's rail (`https://contacts.mayaffit.com/home`), behind the same Cloudflare Access and Echo sign-in as Contacts and Atlas. The tab shows:
-- **Devices**, by room: each device's state and its controls (the water heater on, off, or on for a set time, with the time left before the 90-minute auto-off; the TVs; the AC). The Siemens appliances show their state and the time left, with no controls (FR-98). The state refreshes while the tab is open.
-- **Activity:** what happened and who did it (the Owner from Echo, an AI client, an automation such as the auto-off), from HA's logbook.
+#### FR-93: The Home tab: the whole home in one place, behind the same door — Proposed
+The Owner opens **Home** from Echo's rail (`https://contacts.mayaffit.com/home`), behind the same Cloudflare Access and Echo sign-in as Contacts and Atlas. It is built for a phone first and fixes what makes HA's own interface hard to use: it shows **things, not entities** (one tile per physical device, its extra sensors inside it), **human names** (the Owner's, or HA's device name, never a generated entity id), **one device where HA reports two** (a TV through its own integration and through Google Cast), **no dashboard to build** (rooms and tiles appear by themselves), a **timeline that says why**, and **large controls** (one tap does a device's main action; the tile opens a sheet with everything else). From top to bottom:
+- **Home brief** and **Needs attention** (FR-102).
+- **Ask Home** (FR-101): the Owner says or types what they want.
+- **Shortcuts** (FR-104).
+- **Rooms**, each a grid of device tiles with state, colour and the main action (FR-100). The water heater shows the time left before the 90-minute auto-off as a ring and its live power draw; media devices show what is playing; the printer shows its toner as gauges; the router shows whether the internet is up and its speed.
+- **Activity** (FR-103).
 - **AI access:** what AI clients did recently and when they last acted, and the runbooks to cut or rotate their access (FR-96).
-- **Health:** HA running or not, its version, and the age of the last off-node backup.
+- **Health:** HA running or not, its version, and the age of the last backup.
 
-Setup work (adding an integration, pairing a TV, creating an HA user, choosing what AI may reach) is rare and stays in HA's own interface, which the operator opens through `kubectl port-forward` over the remote cluster access; the Home tab links to that runbook. HA's interface has **no public hostname** and no address on the home network or the tailnet (Q-16).
+The state updates live while the tab is open. Setup work (adding an integration, pairing a device, assigning rooms, creating an HA user, choosing what AI clients may reach) is rare and stays in HA's own interface, which the operator opens through `kubectl port-forward` over the remote cluster access; the Home tab links to that runbook. HA's interface has **no public hostname** and no address on the home network or the tailnet (Q-16).
 
-HA starts by itself after a power cut, without waiting for Vault or for the internet, and its automations run at home even when the internet is down. The Home tab, like the rest of Echo, needs Echo running (and so Vault unsealed).
+HA starts by itself after a power cut, without waiting for Vault or for the internet, and its automations run at home even when the internet is down. The Home tab, like the rest of Echo, needs Echo running (and so Vault unsealed); Ask Home also needs the internet.
 
 #### FR-94: The water heater, and it never stays on — Proposed
 - The Owner turns the water heater (Switcher) on and off, and on for a set time, from the Home tab.
@@ -1021,6 +1024,35 @@ The dishwasher and the washing machine (Home Connect) show their state and the t
 
 #### FR-99: The bedroom AC, if it can be reached — Proposed
 If the Tadiran AC has Wi-Fi and an app HA can integrate with, the Owner (in the Home tab) and AI clients can turn it on and off and set its mode and target temperature; the integration is chosen with the Owner before it is installed. If it has no Wi-Fi, it is recorded as a later item (an infrared blaster).
+
+
+#### FR-100: Every device, discovered and controllable — Proposed
+- Every device the Owner connects in HA appears in the Home tab by itself, in its HA area as its room, without a release. The Owner can rename a device, move it to another room, hide it, reorder it, and merge two entries that are the same physical thing; these choices are Echo's and survive HA restarts.
+- What Echo may do to a device depends on its **kind**: lights, switches, fans, TVs and media players, remotes (fixed buttons only), climate and the robot vacuum are controllable; sensors, the printer, the router, the weather and the Siemens appliances (FR-98) are shown, not controlled; locks, alarms, gates, scripts, scenes, automations and any kind not yet reviewed are **refused** until a reviewed change opens them. A new device of an allowed kind is controllable as soon as it appears.
+- Each device's controls follow what it supports (a TV's sources, an AC's modes and temperature range), and a request outside them is refused before it reaches HA.
+
+#### FR-101: Ask Home — Proposed
+- The Owner types or says (Hebrew or English) what they want: "turn the heater on for 40 minutes", "pause the living-room TV", "is anything on?".
+- A question is answered at once. A change is shown as an **action card** in plain words with its effect ("turns off at 08:12"), and **happens only when the Owner taps Confirm**; a card left alone for two minutes expires. The timeline records the change as the Owner's, "via Ask Home", with what was asked.
+- Ask Home can do only what the tab's own controls can do (FR-100), for the devices the tab shows. It is not an AI client of HA: AI clients that act on their own reach the home only through HA's MCP server (FR-95), where the Owner's exposure list and kill switch (FR-96) apply.
+- The Owner can turn Ask Home off; the rest of the tab is unaffected.
+
+#### FR-102: The brief and what needs attention — Proposed
+- At the top, one or two sentences sum up the home now and today, for example "Everything is off. The water heater ran 35 minutes this morning. Black toner is at 8%."
+- **Needs attention** lists what wants the Owner: the heater on, a device unavailable for more than 10 minutes, toner or another consumable below 15%, the internet down, a vacuum error, HA's last backup older than 26 hours. Each item opens its device.
+- Both are worked out by Echo from the home's state, instantly, without sending anything to an AI provider.
+
+#### FR-103: Activity that explains — Proposed
+- The timeline names devices by their Echo names and says, in words, what happened and who or what caused it: the Owner from Echo, the Owner through Ask Home, an AI client (Claude and others, marked as AI), a named automation (for example "the 90-minute safety rule"), the device itself, or a person in HA's interface.
+- Related lines fold into one story ("Water heater: on 07:02 → off 07:37, 35 min, turned off by the safety rule"). Tapping a line shows the details.
+
+#### FR-104: Shortcuts and suggestions — Proposed
+- The Owner saves **shortcuts**: one tap runs one or more actions ("Morning shower: heater 30 min"; "Movie: living-room TV on, PartnerTV, volume 25").
+- Echo **suggests** a shortcut when the Owner repeats the same action at a similar time on several days ("You usually turn the heater on around 07:00 on weekdays"). The Owner adds it, edits it or dismisses the suggestion.
+- Shortcuts run only when tapped. Echo runs nothing on a timer; schedules belong in HA automations, which keep working when Echo is down.
+
+#### FR-105: The robot vacuum — Proposed
+The Owner's Dreame X50 is connected to HA, if its exact model is supported, through the community Dreame integration (pinned to a reviewed version; the Owner signs in to their Dreame account in HA's own interface, never in Echo or chat). The Home tab shows its battery, status and errors, and lets the Owner start, pause, send it to the dock, locate it, and clean chosen rooms; a map follows if the integration provides one. If the model is not supported, the vacuum is recorded as a later item with the reason.
 
 ## 5. Privacy Model
 
@@ -1061,6 +1093,7 @@ Privacy is a product pillar, not a compliance appendix. The requirements in §4.
 | **adsbdb** (Proposed, FR-75) | Airline codes ("EY"), call signs ("ETD5SM") and aircraft addresses, without a key and without any Owner identity | Once per flight looked up (airlines cached) | as above |
 | **Geofabrik** (OpenStreetMap extracts, Proposed, FR-56, FR-60) | **Nothing about any Owner.** CI downloads the latest public map extract (Israel and Palestine, and later any region the operator adds; Geofabrik updates them daily) once a month to build the routing graph. The request comes from GitHub Actions, not from the cluster, and carries no user data. It is listed for completeness: road matching itself runs on Echo's cluster and sends nothing out (NFR-20). | Monthly, from CI | Operator only: remove a region from the build list |
 | **AI clients used with Home** (Anthropic for Claude, Google for Gemini, others the Owner connects; Proposed, FR-95) | The names and states of the HA devices the Owner exposes, and the Owner's requests to change them. Nothing from Contacts or Atlas. | Only while the Owner uses that client with HA | Expose fewer devices; deactivate `ai-assistant` (FR-96) |
+| **Google Gemini for Ask Home** (Proposed, FR-101) | Only when the Owner asks: the request text and, for the devices the tab shows, their names, rooms, kinds, states and allowed actions; never HA user ids, tokens or history | While Ask Home is on; the Owner can turn it off | The same processor as Echo's Assistant |
 | **BSH Home Connect** (Proposed, FR-98) | HA's requests for the Siemens appliances' state, with the Owner's Home Connect login | While the integration is set up | Remove the integration |
 | **Email for HA's notifications** (Proposed, FR-98) | The text of a notification to the Owner (for example "The dishwasher has finished"), sent through the Owner's mail provider | When a notification is sent | Remove the notification from `packages/appliances.yaml` |
 | **Samsung SmartThings** (Proposed, FR-97, fallback only) | The Samsung TV's power commands and state, with the Owner's Samsung login | Only if Wake-on-LAN does not work and SmartThings is added | Remove the integration |
@@ -1133,7 +1166,7 @@ Privacy is a product pillar, not a compliance appendix. The requirements in §4.
 | **R1: Routes MVP** (an Atlas track parallel to Phase 1) | Car trips on the roads | FR-55 (all types assessed); FR-61 (roads travelled and the road filter); FR-62 and FR-63 (rebuild from similar drives, mark the way); FR-56 and FR-57 for drive and bus or taxi transit, Israel map data only, without the MCP and Assistant tools or re-matching on a new map data version; FR-58 without accepting a Matched Route below the threshold; NFR-20, NFR-21 | It needs the `EchoService` scheme and CI image builds of Phase 0 (architecture AD-3, AD-22); if Phase 0 has not delivered them when R1 starts, R1 builds them itself (decided, architecture §12). Exit: the first Owner's drives in Israel are drawn on roads; the spike on the Pi confirms the AD-36 budget; NFR-20 and NFR-21 pass; the two-Owner isolation gate (NFR-07) and the round-robin fairness test (NFR-18) cover the route service |
 | **R2: Routes on foot and bike** | Every matchable type; insights; the rest of R1's features | FR-56 for ride, walk, run and hike; FR-57's MCP and Assistant tools and re-matching on a new map data version; FR-58's "Use this route" below the threshold; photos placed on the Matched Route; FR-59 | Matched foot and bike routes are rejected by the Owner in ≤ 10% of the cases they review (the SM-3 measure applied to routes) |
 | **R3: Routes abroad** | Coverage | FR-60 | The regions added on demand (Q-13) are matched; the rest are flagged "outside map coverage" |
-| **H: Home** (a platform track parallel to the others; Epic 23; added 2026-12-05) | The home under the Owner's and AI's control | FR-93 to FR-99; NFR-05 and NFR-23 for Home (Q-16). In waves: 0 discovery, 1 HA on the cluster, 2 the edge, 3 the water heater and AI access, 4 backups and the status lamp, 4b the Home tab, 5 TVs, Siemens and the AC, 6 close-out | the Home tab in Echo shows and controls the home, for the admin only; `assist.mayaffit.com/api/mcp` answers 401 without credentials and blocks every other path; Claude turns the water heater on and off and the 90-minute auto-off works; TVs and Siemens are connected as planned; the AC is done or recorded as later; an encrypted off-node backup has been restored |
+| **H: Home** (a platform track parallel to the others; Epic 23; added 2026-12-05) | The home under the Owner's and AI's control | FR-93 to FR-105; NFR-05 and NFR-23 for Home (Q-16). In waves: 0 discovery, 1 HA on the cluster, 2 the edge, 3 the water heater and AI access, 4 backups and the status lamp, 4b the Home tab, 5 TVs, Siemens and the AC, 6 close-out | the Home tab in Echo shows and controls the home, for the admin only; `assist.mayaffit.com/api/mcp` answers 401 without credentials and blocks every other path; Claude turns the water heater on and off and the 90-minute auto-off works; TVs and Siemens are connected as planned; the AC is done or recorded as later; an encrypted off-node backup has been restored |
 | **Gate: beyond the invited circle** | Opening up | NFR-19 Google verification and CASA | Not scheduled. Required before anyone outside the invited circle is admitted, or before the user count nears 100 |
 
 ### 8.1 In Scope for the Next Release (Phases 0 and 1)

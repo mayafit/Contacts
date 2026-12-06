@@ -1880,9 +1880,9 @@ flowchart LR
 - *Alternatives:* a NAS or object storage as the backup target (not chosen, as in AD-24; reversible by changing the rclone remote); Alertmanager with its own receiver (not chosen: Grafana alerting is already running); automatic reboots by `unattended-upgrades` (rejected: a control-plane reboot seals Vault, so reboots are operator-run).
 - *Consequences:* the operator has a monthly routine (Access log review, reboot window, a restore drill each phase). A node or SD card can be lost without losing data. The cluster's stability becomes a prerequisite of security work, not a separate concern.
 
-## 5K. Home: Home Assistant and AI Control (FR-93 to FR-99)
+## 5K. Home: Home Assistant and AI Control (FR-93 to FR-105)
 
-*Added 2026-12-05 with PRD §4.22 and Q-16; the plan is `docs/planning/epic-23-home-assistant.md`. Home Assistant (HA) is a third-party application in its own namespace. The Owner's view of it is Echo's **Home** Area, a tab beside Contacts and Atlas (the Owner asked for this on 2026-12-05): a `Home` module in Echo's one backend (AD-1) talks to HA as Contacts talks to Google, and HA's own interface is not published. AD-56 to AD-58 place HA under the platform rules of §5J and record where its need for the host network makes a rule unusable and what replaces it; AD-59 is the Home Area.*
+*Added 2026-12-05 with PRD §4.22 and Q-16; the plan is `docs/planning/epic-23-home-assistant.md`. Home Assistant (HA) is a third-party application in its own namespace. The Owner's view of it is Echo's **Home** Area, a tab beside Contacts and Atlas (the Owner asked for this on 2026-12-05): a `Home` module in Echo's one backend (AD-1) talks to HA as Contacts talks to Google, and HA's own interface is not published. AD-56 to AD-58 place HA under the platform rules of §5J and record where its need for the host network makes a rule unusable and what replaces it; AD-59 is the Home Area, which shows every device HA has and acts through Echo's own per-domain fence, and AD-60 is its AI: Ask Home proposes and the Owner confirms.*
 
 ```mermaid
 flowchart TB
@@ -1896,6 +1896,7 @@ flowchart TB
   subgraph echo[ns contacts]
     E["Echo frontend + backend<br/>Home module, admin only<br/>egress: rasp01/32:8123 added"]
   end
+  G["Gemini<br/>Ask Home requests only (AD-60)"]
   subgraph r1[rasp01 host network]
     FW{{"nftables: tcp/8123<br/>from 10.42.0.0/16 only"}}
     HA["home-assistant pod<br/>ns home-assistant, privileged PSA<br/>/config on local-path PVC"]
@@ -1910,6 +1911,7 @@ flowchart TB
   C --> E
   H2 --> C
   E -->|"REST + WebSocket<br/>non-admin user echo"| FW
+  E -.->|"on the Owner's request"| G
   C -->|"assist only: Service home-assistant:8123<br/>(endpoint = node IP)"| FW
   B -->|"reads /config/backups"| HA
   V -. "operator script" .-> B
@@ -1963,21 +1965,130 @@ flowchart TB
 - *Alternatives:* restic to a server on rasp02 (rejected: a second backup system beside AD-24's, and rasp02's SD card is the weakest disk); HA's automations only in its interface (rejected: the safety rule could be deleted, including by an AI client with too much exposure); Vault for HA's integration secrets (rejected: HA stores them itself and cannot read them from Vault without a custom component, and a sealed Vault would then stop the home).
 - *Consequences:* HA's credentials leave the node only inside two layers of encryption (HA's backup key, then `age`). The Owner holds HA's backup key; losing it makes the backups unreadable, so it is in the password manager with the other recovery keys.
 
-### AD-59 — The Home Area: a `Home` module in Echo's backend talks to HA as a non-admin user, through its own allow-list; the admin only
+### AD-59 — The Home Area: a `Home` module in Echo's backend talks to HA as a non-admin user, sees every device, and acts only through Echo's per-domain fence; the admin only
 
-- **Binds:** `HomeController` (`/api/home/*`), `Infrastructure/Home` (`HomeAssistantClient`, `HomeCatalog`), the `/home` route and the rail entry in `SiteShell`, the `src/entries/Home` frontend entry, the backend's NetworkPolicy egress (AD-51 rule 2), Vault `secret/data/contacts` key `Home__AccessToken`, HA user `echo`; FR-02, FR-93, FR-94, FR-96, FR-97, FR-98, FR-99; NFR-23; AD-1, AD-3, AD-7, AD-9, AD-28, AD-29, AD-53, AD-56, AD-57.
-- **Prevents:** a second door to the home beside Echo's; the Home tab or its API reachable by an invited user; a compromised Echo backend changing HA's users, integrations, automations or what AI may reach; Echo starting an appliance that AI and the Owner were promised would stay status-only; Echo's Postgres filling with copies of device state.
+- **Binds:** `HomeController` (`/api/home/*`), `Infrastructure/Home` (`HomeAssistantClient`, `HomeDirectory`, `HomeFence`, `HomeLiveFeed`), the `home` schema (`home.device_prefs`, `home.shortcuts`), the `/home` route and rail entry in `SiteShell`, the frontend in `src/entries/Contacts/home/`, the backend's NetworkPolicy egress (AD-51 rule 2), Vault `secret/data/contacts` key `Home__AccessToken`, HA user `echo`; FR-02, FR-93, FR-94, FR-96 to FR-105; NFR-23; AD-1, AD-3, AD-7, AD-9, AD-28, AD-29, AD-53, AD-56, AD-57, AD-60.
+- **Prevents:** a second door to the home beside Echo's; the Home tab or its API reachable by an invited user; a compromised Echo backend changing HA's users, integrations, automations or what AI may reach; Echo starting an appliance, opening a lock or disarming an alarm; a new device in HA becoming controllable from Echo before its kind has been reviewed; Echo's Postgres filling with copies of device state; a tab the Owner has to build and maintain by hand.
+
+#### Diagram 5K.1 — The Home module's parts
+
+```mermaid
+flowchart LR
+  subgraph FE["Echo frontend: /home"]
+    T["Home tab<br/>brief, attention, rooms, sheets"]
+    A["Ask Home bar<br/>(AD-60)"]
+  end
+  subgraph BE["Echo backend: Home module"]
+    C["HomeController<br/>admin gate first"]
+    D["HomeDirectory<br/>devices, rooms, merges"]
+    F["HomeFence<br/>domain + service allow-list"]
+    L["HomeLiveFeed<br/>one HA WebSocket, SSE out"]
+    P[("home.device_prefs<br/>home.shortcuts")]
+    K["HomeAssistantClient<br/>token from Vault"]
+  end
+  HA["Home Assistant<br/>user echo (non-admin)"]
+  T -->|"GET state, SSE /live"| C
+  A -->|"propose / confirm"| C
+  C --> D --> K
+  C --> F --> K
+  C --> P
+  L --> K
+  C --> L
+  K -->|"REST + WebSocket :8123"| HA
+```
+
 - **Rule:**
-  1. **A module, not a service.** `Home` follows the Atlas pattern (AD-1, §1): `HomeController` in WebApi, `HomeAssistantClient` and `HomeCatalog` in `Infrastructure/Home`, no schema and no table. Device state, history and the logbook are read live from HA; Echo stores nothing of the home (and so adds nothing to AD-24's backup or to export and erase).
-  2. **The admin only.** Every `/api/home/*` endpoint requires a session whose Owner holds the `admin` role (AD-29) and answers `404 NOT_FOUND` otherwise, so an invited user learns nothing (AD-9). The rail shows **Home** only when `/api/auth/status` says the Owner is admin. Home's data is the household's, not an Owner's, so AD-28's Owner scoping does not apply; the admin check replaces it, as for the allowlist admin page of AD-29.
-  3. **The link to HA.** `HomeAssistantClient` calls `http://home-assistant.home-assistant.svc.cluster.local:8123` (REST for reads and service calls, the WebSocket API for the logbook), with a long-lived token of an HA user **`echo` that is not an administrator**. The token comes from Vault (`secret/data/contacts`, key `Home__AccessToken`) through the backend's existing Vault Agent, like every other backend secret (AD-21); the agent template lists the key explicitly (AD-52 rule 2 renders only the keys the backend uses), and the chart adds no value or default for it (AD-52 rule 1). It is named `echo-<month>` in HA and replaced at least every 90 days (AD-52 rule 8): Vault first, then the old token is deleted in HA. The backend's NetworkPolicy gains egress on 8123 to the Service's ClusterIP `/32` and rasp01's node address `/32` only (AD-51 rule 2, AD-56 rule 4); nothing else on the LAN. HA is registered as a third-party egress target (AD-7) with its own switch, `Home__Enabled`, which turns the module off.
-  4. **Echo's own allow-list.** An HA user who is not an administrator can still call any service on any entity, so the narrowing is Echo's: `HomeCatalog` is configuration: the chart defines `home.devices` (entity id, room, label, kind) with an empty default and `Home__Enabled: false`, and declares both in `values.schema.json`; the live catalog is set in `apps/contacts/release.yaml` in `raspberry_deployment`, with `publicUrl` and the other deployment values, and, per kind, the services Echo may call: `switch` → `turn_on`, `turn_off` and the Switcher's `turn_on_with_timer`; `media_player` → `turn_on`, `turn_off`, `volume_set`, `select_source`; `climate` → `turn_on`, `turn_off`, `set_hvac_mode`, `set_temperature`; `appliance` (Home Connect) → **none**. `POST /api/home/devices/{id}/actions/{action}` refuses (`400 INVALID_INPUT`) any device or action not in the catalog. Admin calls on HA (users, integrations, exposure, automations, configuration) are never made, and the `echo` user's non-admin status makes them fail in HA as well.
-  5. **The API.** `GET /api/home/state` (the catalog's devices with state, attributes the tab needs, and for the water heater the time left before the auto-off of AD-58 rule 2, computed from `last_changed`); `GET /api/home/activity?hours=24` (logbook entries for the catalog's devices, with who acted: the Owner from Echo, `ai-assistant`, an automation, by HA user id read from configuration); `GET /api/home/health` (HA reachable, its version, the age of the newest off-node backup from the status-agent's `ops:health`, Epic 22); `POST /api/home/devices/{id}/actions/{action}` with a small JSON body (minutes, volume, source, mode, temperature), validated against the kind. HA errors map to AD-9's envelope (`502` for HA's own errors, `503 HOME_UNAVAILABLE` when HA cannot be reached). Every action is logged with the Owner id, device and action, never the token.
-  6. **The tab.** `/home` in the rail, after Atlas, with sections **Devices** (by room), **Activity**, **AI access** (recent actions of `ai-assistant` and links to the cut and rotate runbooks of AD-57 rule 5; no switch, since cutting AI access needs an HA administrator) and **Health**, and a link to the setup runbook (AD-56 rule 6). It polls `/api/home/state` every 5 s while visible and stops when hidden. It follows §6's conventions (MUI, the settings context of AD-41, Hebrew strings with FR-04).
-  7. **Not in Echo's Assistant or MCP.** Echo's Assistant and its MCP endpoint (AD-17, AD-18) get no Home tools; AI clients reach the home only through HA's MCP server on `assist.` (AD-57), where the exposure list and the kill switch live.
-- *Context:* the Owner asked on 2026-12-05 for Home's management and interface to be a tab like Contacts and Atlas. Contacts already works this way with Google: Echo's backend holds a credential and shows and edits data that lives elsewhere.
-- *Alternatives:* HA's interface in an iframe on `/home` (rejected: it needs HA's frame protection turned off, a second login inside Echo, and HA's interface published); HA's interface on `ha.mayaffit.com` behind Access with Echo linking to it (the first plan; rejected at the Owner's request for one interface, and it was one more published hostname); an HA admin token for Echo, so the tab could also cut AI access and change exposure (rejected: a compromise of Echo would then own the home; the cut stays an HA-side runbook).
-- *Consequences:* Echo's backend holds one more credential, narrowed twice (HA's non-admin role, Echo's catalog), and gains one egress `/32`. The Home tab is down whenever Echo is down (for example while Vault is sealed after a power cut), but HA and its automations are not. Adding a device to the tab is a chart values change (the catalog) after the device is added in HA.
+  1. **A module, not a service.** `Home` follows the Atlas pattern (AD-1, §1) inside Echo's one backend. Device state, history and the logbook are read live from HA and never copied into Postgres. Echo stores only the Owner's **presentation choices** in a small `home` schema: per device a display name, a room override, hidden or shown, its order, and which HA devices are merged into one (`home.device_prefs`); and the Owner's **shortcuts** (`home.shortcuts`, AD-60 rule 5). Both are covered by AD-24's backups; they belong to the admin and are not part of an invited user's export or erase.
+  2. **The admin only.** Every `/api/home/*` endpoint requires a session whose verified email is on `Echo:AdminEmails` and answers `404 NOT_FOUND` otherwise, checked before any input is parsed (a signed-out caller gets `401`). The rail shows **Home** only when `/api/auth/status` reports `homeEnabled`. Home's data is the household's, not an Owner's, so AD-28's Owner scoping does not apply; the admin check replaces it, as for the allowlist admin page of AD-29.
+  3. **The link to HA.** `HomeAssistantClient` calls a base URL from configuration only (`http://home-assistant.home-assistant.svc.cluster.local:8123`), never from input, with redirects off and a 5-second timeout, using the long-lived token of HA user **`echo`, who is not an administrator and has no login credentials** (it cannot sign in to HA's interface). The token comes from Vault (`secret/data/contacts`, key `Home__AccessToken`) through the backend's Vault Agent, is never logged or returned, is named `echo-<month>` in HA and is replaced at least every 90 days (AD-52 rule 8): Vault first, then the old token is deleted in HA. The backend's NetworkPolicy allows TCP 8123 to the Service's ClusterIP `/32` and rasp01's node address `/32` only (AD-51 rule 2, AD-56 rule 4). `Home__Enabled` turns the module off.
+  4. **Every device, discovered.** `HomeDirectory` builds the Owner's home from HA's registries (areas, devices, entities; read over the WebSocket API) and states: one **device** per physical thing, its entities grouped under it, its room from HA's **area** (or the Owner's override), its name from HA's device name (or the Owner's), and devices HA reports twice through two integrations (a TV through its own integration and through Google Cast) merged into one when the Owner merges them. System entities (HA's own sensors, `sun`, `backup`, `update`, `automation`, `script`, `tts`, `person`) are not devices; HA's backup state feeds Health instead. Disabled and hidden entities in HA stay out.
+  5. **Echo's fence: domain and service allow-list.** An HA user who is not an administrator can still call any service on any entity, so the narrowing is Echo's, in `HomeFence`, as code reviewed in PRs, not configuration:
+
+     | HA domain | Services Echo may call | Notes |
+     |---|---|---|
+     | `switch`, `light`, `fan`, `input_boolean` | `turn_on`, `turn_off`, `toggle`; `light`: brightness and colour; `fan`: speed | the Switcher's `turn_on_with_timer` (1 to 150 min) on `switcher_kis` entities |
+     | `media_player` | `turn_on`, `turn_off`, `volume_set`, `volume_mute`, `select_source`, `media_play_pause`, `media_next_track`, `media_previous_track` | values checked against the entity's `source_list` and `supported_features` |
+     | `remote` | `turn_on`, `turn_off`, `send_command` with commands from a fixed list (navigation, back, home, volume, channel) | no free-text commands |
+     | `climate` | `turn_on`, `turn_off`, `set_hvac_mode`, `set_temperature` | within the entity's `hvac_modes` and `min_temp`/`max_temp`, and 16–30 °C |
+     | `vacuum` | `start`, `pause`, `stop`, `return_to_base`, `locate`, and room cleaning by the integration's segment service with segment ids the entity reports | FR-105 |
+     | `sensor`, `binary_sensor`, `weather`, `event`, `image`, Home Connect appliances | none (read only) | appliances stay status-only (FR-98) |
+     | `lock`, `alarm_control_panel`, `siren`, `cover` of a garage or gate, `valve`, `script`, `scene`, `automation`, `button`, `number`, `select`, `update` and every other domain | refused | added only by a PR that changes this table and the security review |
+
+     A request is accepted only if its entity belongs to a device the directory currently shows (not hidden), its domain and service are in the table, and its values pass the entity's own limits; anything else is `400 INVALID_INPUT` with no call to HA. Entity ids in URLs are matched against the directory, never forwarded unchecked. Admin calls on HA (users, integrations, exposure, automations, configuration) are never made, and `echo`'s non-admin role makes them fail in HA as well. AD-58 rule 2's 90-minute rule is HA's and holds whatever Echo does.
+  6. **The API.**
+     - `GET /api/home/state` — the brief inputs, rooms, devices (name, room, kind, primary state, capabilities and allowed actions per entity, a small allow-listed set of attributes per domain, artwork as a proxied image), and the attention list.
+     - `GET /api/home/live` — Server-Sent Events: `HomeLiveFeed` keeps **one** WebSocket to HA (`subscribe_entities`) for the whole backend and pushes changes of visible devices to open tabs; the tab falls back to polling `/state` every 10 s if the stream drops.
+     - `POST /api/home/entities/{entityId}/actions/{action}` with a small JSON body; validated by rule 5; returns the device re-read after the call.
+     - `GET /api/home/activity?hours=` — rule 7's explained timeline; `GET /api/home/history/{entityId}?hours=` — a downsampled series for a device's chart (for example the heater's power), at most 24 h by default and 7 days on request.
+     - `GET/PUT /api/home/prefs` — rule 1's presentation choices; `GET/POST/DELETE /api/home/shortcuts` and `POST /api/home/shortcuts/{id}/run` (AD-60 rule 5).
+     - `POST /api/home/ask` and `POST /api/home/ask/confirm` (AD-60).
+     - `GET /api/home/health` — HA reachable, its version, HA's last successful backup (from HA's backup sensor) and the off-node copy's age when the status-agent reports it.
+
+     Errors use AD-9's envelope: `400 INVALID_INPUT`, `502 HOME_UPSTREAM_ERROR` for HA's own errors (never with HA's body), `503 HOME_UNAVAILABLE` when HA cannot be reached. Every action is logged with the Owner id, entity and action, never the token.
+  7. **Activity that explains.** The timeline is built from HA's logbook for directory devices only. Each line names the device by its Echo name, says what happened in words, and who or what caused it from HA's context: the Owner from Echo (`echo` user), the Owner through Ask Home (AD-60: `echo` user plus Echo's own action log), an AI client (`ai-assistant`), a named automation (for example "the 90-minute safety rule"), the device itself or a person in HA's interface. Consecutive lines of one device and cause fold into one story ("Water heater: on 07:02 → off 07:37, 35 min, by the safety rule"). Actor names are fixed labels; HA user ids are never returned.
+  8. **The tab.** `/home` in the rail after Atlas, phone-first, with: the **Home brief** and **Needs attention** (AD-60 rules 3 and 4); **Shortcuts**; **rooms** as a grid of device tiles (one tap does the primary action, the tile body opens a sheet with the device's full controls, sensors and chart); the **Ask Home** bar; **Activity**; **AI access** (recent `ai-assistant` actions and the cut and rotate runbooks of AD-57 rule 5; no switch, since cutting AI access needs an HA administrator); and **Health**. Controls are chosen from capabilities, not hard-coded per device. It follows §6's conventions (MUI, AD-41's settings, Hebrew and English strings with RTL, FR-04), WCAG AA contrast and 44-px touch targets.
+- *Context:* the first Home tab (Epic 23 stories 23.13 and 23.14) showed one configured device, the water heater. On 2026-12-06 the Owner asked for every connected device, controllable, in a more visual, AI-oriented page that avoids the problems of HA's own interface: entities instead of things, generated names, duplicate devices, dashboards built by hand, a logbook that does not say why, and small controls on a phone.
+- *Alternatives:* keep the configured catalog and add devices one by one in chart values (rejected: every new device is a PR and a release, which is what the Owner asked to end); allow every domain and rely on HA's non-admin role (rejected: that role does not limit services, so a compromised Echo could open a lock or start an appliance); HA's own dashboards in an iframe (rejected for the reasons of AD-57 rule 1, and they are the interface the Owner wants to improve on); store presentation choices in HA's registries (rejected: that needs an HA administrator token).
+- *Consequences:* a device added in HA appears in the tab without a release, and is controllable at once only if its domain is already in rule 5's table. Echo's backend holds one credential, narrowed by HA's non-admin role and by `HomeFence`; the fence, not a device list, is now what the security review checks. Echo keeps one long-lived WebSocket to HA. The Home tab is down whenever Echo is down (for example while Vault is sealed after a power cut), but HA and its automations are not.
+
+### AD-60 — Home is AI-first: Ask Home proposes, the Owner confirms; the brief, attention and suggestions are computed, not generated
+
+- **Binds:** `HomeAskService` (Gemini, through the Assistant's model client of AD-17), `HomeBrief`, `HomeAttention`, `HomeHabits`, `POST /api/home/ask`, `POST /api/home/ask/confirm`, `home.shortcuts`, the `Home__Ask__Enabled` switch; FR-100 to FR-104; PRD §5 (Gemini as a processor); AD-17, AD-18, AD-57, AD-59.
+- **Prevents:** an AI in Echo changing the home without the Owner's tap; a second autonomous AI path into the home that HA's kill switch (AD-57 rule 5) does not cover; prompt text from a device name or an HA attribute steering an action; device state sent to an AI provider on every page view; Echo running schedules that stop when Echo stops.
+
+#### Diagram 5K.2 — Ask Home: propose, then confirm
+
+```mermaid
+sequenceDiagram
+  actor O as Owner
+  participant T as Home tab
+  participant B as Echo backend (HomeAskService)
+  participant G as Gemini
+  participant F as HomeFence
+  participant HA as Home Assistant
+  O->>T: "heater on for 40 minutes"
+  T->>B: POST /api/home/ask {text}
+  B->>G: request + visible devices (names, kinds, states) + tool schema
+  G-->>B: tool call: switch.turn_on_with_timer(water heater, 40)
+  B->>F: validate entity, service, values
+  F-->>B: allowed
+  B-->>T: proposal {id, plain-language summary, effect, expires 2 min}
+  T-->>O: action card [Confirm] [Cancel]
+  O->>T: Confirm
+  T->>B: POST /api/home/ask/confirm {id}
+  B->>F: validate again (state may have changed)
+  B->>HA: call service as user echo
+  HA-->>B: ok
+  B-->>T: device re-read; activity says "you, via Ask Home"
+```
+
+#### Diagram 5K.3 — The life of a proposal
+
+```mermaid
+stateDiagram-v2
+  [*] --> Proposed: Gemini tool call passes HomeFence
+  [*] --> Refused: outside the fence or unclear
+  Proposed --> Confirmed: Owner taps Confirm within 2 min
+  Proposed --> Cancelled: Owner taps Cancel
+  Proposed --> Expired: 2 min pass
+  Confirmed --> Done: HA accepts
+  Confirmed --> Failed: HA error or fence check fails on confirm
+  Refused --> [*]
+  Cancelled --> [*]
+  Expired --> [*]
+  Done --> [*]
+  Failed --> [*]
+```
+
+- **Rule:**
+  1. **The AI proposes, the Owner confirms.** Ask Home turns the Owner's words (Hebrew or English, typed or by the browser's speech input) into either an **answer** (questions about state, which need no confirmation) or a **proposal**: one or more actions, each passing AD-59 rule 5's fence, shown as an action card in plain language with its effect ("turns off at 08:12"). Nothing changes until the Owner taps Confirm. A proposal is held server-side under a random id for 2 minutes, bound to the session, and re-validated on confirm; the model never calls HA. The executed action is the Owner's, under `echo`, and Echo's action log records "via Ask Home" with the request text.
+  2. **Not a second autonomous AI.** Echo's Assistant and its MCP endpoint (AD-17, AD-18) get no Home tools; Ask Home lives only in the Home tab, for the admin. Autonomous AI control of the home stays with HA's MCP server on `assist.` (AD-57), where the exposure list and the kill switch are. `Home__Ask__Enabled` turns Ask Home off without touching the rest of the tab.
+  3. **What goes to Gemini, and when.** Only when the Owner asks: the request text and, for the devices the tab shows, name, room, kind, state and the allowed actions. No HA user ids, no tokens, no history, no attribute outside AD-59 rule 6's allow-list. Device names and attributes are passed as data in the tool schema, never as instructions, and a proposal is accepted only by the fence, so text in a device name cannot widen what is possible. Gemini is already a processor for Echo's Assistant (PRD §5); Home adds this category.
+  4. **The brief and the attention list are computed.** `HomeBrief` writes the one or two sentences at the top from rules over the current state and today's activity ("Everything is off. The water heater ran 35 min this morning."), and `HomeAttention` lists what needs the Owner: a device unavailable for more than 10 minutes, the heater on, a consumable below 15% (toner), internet down, a vacuum error, HA's last backup older than 26 h. Both run without an AI provider, cost nothing and are instant.
+  5. **Suggestions and shortcuts run only on a tap.** `HomeHabits` finds repeated manual actions in the last 28 days of HA history (the same service on the same device at a similar time on at least 4 days) and suggests a **shortcut** ("Morning shower: heater 30 min"). The Owner adds, renames or deletes shortcuts; a shortcut is a list of fenced actions, stored in `home.shortcuts` and run only when the Owner taps it. Echo runs **no schedules**: time-based behaviour belongs in HA automations, which keep working when Echo is down, and stays an open follow-up.
+- *Context:* the Owner asked on 2026-12-06 for an AI-oriented design. AD-59 had kept AI out of Echo's Home so that HA's kill switch covers every AI path.
+- *Alternatives:* let Gemini call HA directly or act without confirmation (rejected: a second autonomous AI path outside HA's kill switch, and prompt injection through device names); generate the brief with the model on every view (rejected: latency on the Pi, cost, and device state sent to a provider unasked); Echo-side schedules (rejected: they stop whenever Echo is down, unlike HA automations).
+- *Consequences:* every AI-initiated change is one Owner tap away from happening and is logged with the request that produced it. Ask Home needs Gemini and the internet; the rest of the tab does not. The fence is shared by direct controls, Ask Home and shortcuts, so a domain is opened for all of them at once or for none.
 
 ## 6. Consistency Conventions
 
@@ -2159,13 +2270,19 @@ routing/regions.txt                  # Geofabrik regions built into the tiles im
 | FR-90 Scan period | Proposed | `ActivityWorker`, `ActivityStore` window, `PUT /api/activity/window`, Settings → Email and calendar | AD-47 | 1 |
 | FR-91 A Contact's whole history | Proposed | `ContactHistoryReader`, `/api/activity/history`, `Dossier.tsx` | AD-47 | 1 |
 | FR-92 Suggestions from Other contacts | Proposed | `OtherContactsReader`, `OtherContactsStore`, `/api/other-contacts`, `model/otherContacts.ts`, `OtherContactsDialog.tsx` | AD-48 | 1 |
-| FR-93 The Home tab | Proposed | `HomeController`, `Infrastructure/Home`, `src/entries/Home`, the `/home` rail entry; `raspberry_deployment/apps/home-assistant/`, rasp01 firewall rule | AD-56, AD-59 | H |
+| FR-93 The Home tab | Built (one device); being extended | `HomeController`, `Infrastructure/Home`, `src/entries/Contacts/home/`, the `/home` rail entry; `raspberry_deployment/apps/home-assistant/`, rasp01 firewall rule | AD-56, AD-59 | H |
 | FR-94 The water heater never stays on | Proposed | `config/packages/safety.yaml` | AD-58 | H |
 | FR-95 AI clients control what the Owner exposes | Proposed | HA's MCP Server integration, user `ai-assistant`, the `assist.` hostname, WAF and rate-limit rules | AD-57 | H |
 | FR-96 Cut or rotate AI access | Proposed | `apps/home-assistant/README.md` runbooks | AD-57 rule 5 | H |
 | FR-97 The TVs | Proposed | HA integrations (Samsung Smart TV, SmartThings fallback, Android TV Remote, Google Cast) | AD-57 rule 4 | H |
-| FR-98 The Siemens appliances, status only | Proposed | HA's Home Connect integration, `config/packages/appliances.yaml` (email notify), the Home tab's `appliance` kind with no actions | AD-57 rules 4 and 6, AD-58, AD-59 rule 4 | H |
+| FR-98 The Siemens appliances, status only | Proposed | HA's Home Connect integration, `config/packages/appliances.yaml` (email notify), read-only in `HomeFence` | AD-57 rule 4, AD-59 rule 5 | H |
 | FR-99 The bedroom AC | Proposed | an HA integration chosen in story 23.11, or a later item | AD-57 rule 4 | H |
+| FR-100 Every device, discovered and controllable | Proposed | `HomeDirectory`, `HomeFence`, `home.device_prefs`, `/api/home/state`, `/api/home/live` | AD-59 rules 4 to 6 | H |
+| FR-101 Ask Home | Proposed | `HomeAskService`, `/api/home/ask`, `/api/home/ask/confirm`, the Ask Home bar | AD-60 rules 1 to 3 | H |
+| FR-102 The brief and what needs attention | Proposed | `HomeBrief`, `HomeAttention` | AD-60 rule 4 | H |
+| FR-103 Activity that explains | Proposed | `/api/home/activity`, the timeline | AD-59 rule 7 | H |
+| FR-104 Shortcuts and suggestions | Proposed | `HomeHabits`, `home.shortcuts`, `/api/home/shortcuts` | AD-60 rule 5 | H |
+| FR-105 The robot vacuum | Proposed | HA's community Dreame integration (pinned, reviewed), the `vacuum` row of `HomeFence` | AD-59 rule 5 | H |
 | FR-67 Reviews from a scheduled Takeout on Drive | Proposed | `OptIns.Takeout`, `GoogleDriveTakeout`, `GoogleReviewsParser`, `TakeoutDriveService`, `TakeoutDriveWorker`, `/api/atlas/connections/google-drive`, the Google Drive tab | AD-40, AD-39 | 1 |
 | FR-60 Routes abroad | Proposed | `routing/regions.txt`, region outlines, per-region counts | AD-32 | R3 |
 
@@ -2253,6 +2370,7 @@ routing/regions.txt                  # Geofabrik regions built into the tiles im
 | AA-20 | The tailscale subnet router works in userspace networking mode, without `NET_ADMIN` or `NET_RAW`, for the two host routes it still advertises (AD-53). | AD-51, AD-53 |
 | AA-21 | Home Assistant's MCP server and OAuth login work with Claude's custom connectors through the `assist.` path allow-list, and the paths that login needs can be listed exactly (PRD A-14). Checked by Epic 23 story 23.6 with a browser trace. Whether a cloudflared pod on rasp02 reaches rasp01's node address masqueraded is measured in story 23.1. | AD-56, AD-57 |
 | AA-22 | An HA user who is not an administrator can read states and the logbook and call the catalog's services through HA's REST and WebSocket APIs, so the Home module needs no admin token (PRD A-15). Checked in Epic 23 story 23.1 against the pinned HA version. | AD-59 |
+| AA-23 | An HA user who is not an administrator can list HA's area, device and entity registries and subscribe to entity changes over the WebSocket API, so the Home module can discover devices without an admin token. Checked by Epic 23 story 23.15 before the directory is built; if not, the directory falls back to `/api/states` plus the Owner's room assignments in `home.device_prefs`. | AD-59 rule 4 |
 
 ## 12. Open Questions
 
