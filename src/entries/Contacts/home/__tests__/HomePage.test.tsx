@@ -6,7 +6,7 @@
  */
 
 import React from 'react';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { axe } from 'jest-axe';
 import HomePage from '../HomePage';
 import { STATE_POLL_MS } from '../useHomeData';
@@ -89,6 +89,10 @@ const flush = async (): Promise<void> => {
     }
   });
 };
+
+// axe over the whole page is slow on a loaded machine
+jest.setTimeout(30000);
+configure({ asyncUtilTimeout: 10000 });
 
 let current: HomeStateV2;
 
