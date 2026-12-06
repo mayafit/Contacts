@@ -187,8 +187,8 @@ public class HomeLiveFeedTests
             Feed = new HomeLiveFeed(Sockets, directory, services.GetRequiredService<IServiceScopeFactory>(), Options, TimeProvider.System, NullLogger<HomeLiveFeed>.Instance);
         }
 
-        public async Task<HomeLiveSubscription> AttachAsync(string owner = Owner) =>
-            await Feed.AttachAsync(owner, CancellationToken.None) ?? throw new InvalidOperationException("The cap was reached");
+        public async Task<HomeLiveSubscription> AttachAsync(string owner = Owner, string? session = null) =>
+            await Feed.AttachAsync(owner, session ?? Guid.NewGuid().ToString("N"), CancellationToken.None) ?? throw new InvalidOperationException("A cap was reached");
 
         public ValueTask DisposeAsync() => Feed.DisposeAsync();
     }
@@ -503,10 +503,10 @@ public class HomeLiveFeedTests
         await using var rig = new Rig(o => o.LiveMaxClients = 2);
         var a = await rig.AttachAsync();
         var b = await rig.AttachAsync();
-        Assert.Null(await rig.Feed.AttachAsync(Owner, CancellationToken.None));
+        Assert.Null(await rig.Feed.AttachAsync(Owner, "another-session", CancellationToken.None));
         Assert.Equal(2, rig.Feed.ClientCount);
         a.Dispose();
-        var c = await rig.Feed.AttachAsync(Owner, CancellationToken.None);
+        var c = await rig.Feed.AttachAsync(Owner, "another-session", CancellationToken.None);
         Assert.NotNull(c);
         b.Dispose();
         c!.Dispose();
@@ -539,6 +539,109 @@ public class HomeLiveFeedTests
         var feed = await ConnectedAsync(rig, 1, ("light.hall", "on", null));
         feed.Push(FakeLiveSocket.Added(("sensor.ghost", "1", null)));
         Assert.DoesNotContain(await reader.DrainAsync(2500), e => e.Name == "refresh");
+    }
+
+    [Fact]
+    public async Task One_session_may_hold_two_streams_and_all_sessions_four_and_a_closed_stream_frees_its_slot()
+    {
+        await using var rig = new Rig(o =>
+        {
+            o.LiveMaxClients = 4;
+            o.LiveMaxPerSession = 2;
+        });
+        var a1 = await rig.AttachAsync(session: "a");
+        var a2 = await rig.AttachAsync(session: "a");
+        Assert.Null(await rig.Feed.AttachAsync(Owner, "a", CancellationToken.None));
+        var b1 = await rig.AttachAsync(session: "b");
+        var b2 = await rig.AttachAsync(session: "b");
+        Assert.Null(await rig.Feed.AttachAsync(Owner, "c", CancellationToken.None));
+        Assert.Equal(4, rig.Feed.ClientCount);
+
+        a1.Dispose();
+        a1.Dispose();
+        Assert.Equal(3, rig.Feed.ClientCount);
+        var a3 = await rig.Feed.AttachAsync(Owner, "a", CancellationToken.None);
+        Assert.NotNull(a3);
+        Assert.Null(await rig.Feed.AttachAsync(Owner, "a", CancellationToken.None));
+        foreach (var s in new[] { a2, a3!, b1, b2 })
+        {
+            s.Dispose();
+        }
+    }
+
+    [Fact]
+    public void The_default_caps_are_four_streams_in_all_and_two_per_session()
+    {
+        var options = new HomeOptions();
+        Assert.Equal(4, options.LiveMaxClients);
+        Assert.Equal(2, options.LiveMaxPerSession);
+    }
+
+    [Fact]
+    public async Task A_failure_while_reading_the_home_does_not_leak_the_slot_or_the_connection()
+    {
+        await using var rig = new Rig(o => o.LiveMaxClients = 1);
+        rig.Prefs.Fail = new InvalidOperationException("the database is down");
+        var sub = await rig.AttachAsync();
+        Assert.Equal(1, rig.Feed.ClientCount);
+        Assert.Null(await rig.Feed.AttachAsync(Owner, "other", CancellationToken.None));
+
+        sub.Dispose();
+        Assert.Equal(0, rig.Feed.ClientCount);
+        await LiveWait.UntilAsync(() => !rig.Feed.IsRunning, what: "the idle close");
+        rig.Prefs.Fail = null;
+        var again = await rig.AttachAsync();
+        again.Dispose();
+    }
+
+    [Fact]
+    public async Task A_stream_that_opened_while_the_prefs_failed_is_told_to_refresh_once_the_home_can_be_read()
+    {
+        await using var rig = new Rig(o => o.LiveViewRefreshSeconds = 1);
+        rig.Prefs.Fail = new InvalidOperationException("the database is down");
+        using var sub = await rig.AttachAsync();
+        await using var reader = new LiveEventReader(sub);
+        await ConnectedAsync(rig, 1, ("light.hall", "on", null));
+        rig.Prefs.Fail = null;
+        await reader.NextNamedAsync("refresh", 6000);
+    }
+
+    [Fact]
+    public async Task Saving_choices_has_the_views_rebuilt_at_once_so_a_hide_reaches_open_streams()
+    {
+        await using var rig = new Rig();
+        using var sub = await rig.AttachAsync();
+        await using var reader = new LiveEventReader(sub);
+        var feed = await ConnectedAsync(rig, 1, ("light.hall", "on", null));
+        Assert.DoesNotContain(await reader.DrainAsync(300), e => e.Name == "refresh");
+
+        rig.Prefs.Stored[Owner] = HomeFixture.PrefsJson(new Dictionary<string, string> { [HomeFixture.Light] = "\"hidden\":true" });
+        rig.Feed.MarkViewsDirty();
+        await reader.NextNamedAsync("refresh", 6000);
+        feed.Push(FakeLiveSocket.Changed("light.hall", "off"));
+        Assert.DoesNotContain(await reader.DrainAsync(500), e => e.Name == "entity");
+    }
+
+    [Fact]
+    public async Task After_an_idle_stop_and_a_quick_reattach_only_the_new_connection_publishes_each_change_once()
+    {
+        await using var rig = new Rig();
+        var first = await rig.AttachAsync();
+        var feed1 = await ConnectedAsync(rig, 1, ("light.hall", "on", null));
+        await rig.Feed.StopAsync(CancellationToken.None);
+        first.Dispose();
+        await LiveWait.UntilAsync(() => feed1.Disposed);
+
+        using var second = await rig.AttachAsync();
+        await using var reader = new LiveEventReader(second);
+        var feed2 = await rig.Sockets.WaitForFeedAsync(2);
+        feed2.Push(FakeLiveSocket.Added(("light.hall", "on", null)));
+        await LiveWait.UntilAsync(() => rig.Feed.Connected);
+        feed2.Push(FakeLiveSocket.Changed("light.hall", "off"));
+        feed1.Push(FakeLiveSocket.Changed("light.hall", "stale"));
+
+        var entity = (await reader.DrainAsync(600)).Where(e => e.Name == "entity").Select(Data).ToList();
+        Assert.Equal(new[] { "off" }, entity.Select(d => d.GetProperty("state").GetString()).ToArray());
     }
 
     [Fact]
@@ -691,7 +794,7 @@ public class HomeLiveEndpointTests
         public ValueTask DisposeAsync() => Host.DisposeAsync();
     }
 
-    private static async Task<Rig> StartAsync(bool enabled = true, bool signInAdmin = true, bool signIn = true, int maxClients = 5)
+    private static async Task<Rig> StartAsync(bool enabled = true, bool signInAdmin = true, bool signIn = true, int maxClients = 5, bool extraControllers = false)
     {
         var sockets = FakeLiveSocketFactory.From(new HomeFixture(DateTimeOffset.UtcNow));
         var config = new Dictionary<string, string?>
@@ -709,6 +812,10 @@ public class HomeLiveEndpointTests
             s.AddSingleton<IHomeAssistantSocketFactory>(sockets);
             s.AddSingleton<IHomePrefsStore>(new FakePrefsStore());
             s.AddSingleton(new AtlasReadiness { Configured = true, Ready = true });
+            if (extraControllers)
+            {
+                s.AddControllers().AddApplicationPart(typeof(HomeProbeController).Assembly);
+            }
         });
         if (signIn)
         {
@@ -801,6 +908,106 @@ public class HomeLiveEndpointTests
         await LiveWait.UntilAsync(() => !rig.Feed.IsRunning, what: "the idle close");
     }
 
+    private static async Task<string> TicketKeyOfAsync(Rig rig) =>
+        (await Task.FromResult(rig.Host.TicketKeys())).Single();
+
+    [Fact]
+    public async Task The_session_check_accepts_a_live_admin_session_and_refuses_a_signed_out_one_a_non_admin_one_and_a_missing_one()
+    {
+        await using var admin = await StartAsync();
+        var check = admin.Host.Services.GetRequiredService<HomeLiveSessionCheck>();
+        var key = await TicketKeyOfAsync(admin);
+        Assert.True(await check.IsStillAdminAsync(key));
+        Assert.False(await check.IsStillAdminAsync(key + "-other"));
+
+        var logout = await admin.Host.SendAsync(HttpMethod.Post, "/api/auth/logout");
+        Assert.True(logout.IsSuccessStatusCode, logout.StatusCode.ToString());
+        Assert.False(await check.IsStillAdminAsync(key));
+
+        await using var family = await StartAsync(signInAdmin: false);
+        var familyKey = await TicketKeyOfAsync(family);
+        Assert.False(await family.Host.Services.GetRequiredService<HomeLiveSessionCheck>().IsStillAdminAsync(familyKey));
+    }
+
+    [Fact]
+    public async Task The_session_check_refuses_when_the_module_is_turned_off()
+    {
+        await using var rig = await StartAsync();
+        var key = await TicketKeyOfAsync(rig);
+        var options = rig.Host.Services.GetRequiredService<HomeOptions>();
+        var check = rig.Host.Services.GetRequiredService<HomeLiveSessionCheck>();
+        Assert.True(await check.IsStillAdminAsync(key));
+        options.Enabled = false;
+        Assert.False(await check.IsStillAdminAsync(key));
+    }
+
+    [Fact]
+    public async Task Signing_out_mid_stream_ends_the_stream_even_while_events_keep_flowing()
+    {
+        await using var rig = await StartAsync();
+        await using var client = await SseClient.OpenAsync(rig.Host);
+        await client.NextNamedAsync("hello");
+        var feed = await rig.Sockets.WaitForFeedAsync(1);
+        feed.Push(FakeLiveSocket.Added(("light.hall", "on", null)));
+        await client.NextNamedAsync("status");
+
+        using var pump = new CancellationTokenSource();
+        var pumping = Task.Run(async () =>
+        {
+            for (var i = 0; !pump.IsCancellationRequested; i++)
+            {
+                feed.Push(FakeLiveSocket.Changed("light.hall", "v" + i));
+                await Task.Delay(50);
+            }
+        });
+        Assert.NotNull(await client.NextNamedAsync("entity"));
+        var logout = await rig.Host.SendAsync(HttpMethod.Post, "/api/auth/logout");
+        Assert.True(logout.IsSuccessStatusCode);
+
+        await LiveWait.UntilAsync(() => rig.Feed.ClientCount == 0, 6000, "the stream to end after sign-out");
+        pump.Cancel();
+        await pumping;
+    }
+
+    [Fact]
+    public async Task A_third_stream_from_one_session_gets_429_while_another_session_still_fits()
+    {
+        await using var rig = await StartAsync(maxClients: 4);
+        await using var one = await SseClient.OpenAsync(rig.Host);
+        await using var two = await SseClient.OpenAsync(rig.Host);
+        await one.NextNamedAsync("hello");
+        await two.NextNamedAsync("hello");
+        var third = await rig.Host.SendAsync(HttpMethod.Get, Url, appHeaders: false);
+        Assert.Equal(HttpStatusCode.TooManyRequests, third.StatusCode);
+        Assert.Contains("RATE_LIMITED", await third.Content.ReadAsStringAsync());
+        Assert.Equal(2, rig.Feed.ClientCount);
+    }
+
+    [Fact]
+    public async Task Saving_the_choices_over_the_api_sends_open_streams_a_refresh_at_once()
+    {
+        await using var rig = await StartAsync();
+        await using var client = await SseClient.OpenAsync(rig.Host);
+        await client.NextNamedAsync("hello");
+        var feed = await rig.Sockets.WaitForFeedAsync(1);
+        feed.Push(FakeLiveSocket.Added(("light.hall", "on", null)));
+        await client.NextNamedAsync("status");
+
+        var doc = $"{{\"version\":1,\"devices\":{{\"{HomeFixture.Light}\":{{\"hidden\":true}}}}}}";
+        var put = await rig.Host.SendAsync(HttpMethod.Put, "/api/home/v2/prefs", content: new StringContent(doc, Encoding.UTF8, "application/json"));
+        Assert.Equal(HttpStatusCode.OK, put.StatusCode);
+        await client.NextNamedAsync("refresh", 6000);
+    }
+
+    [Fact]
+    public async Task A_request_body_that_kestrel_refuses_is_400_invalid_input_not_a_500()
+    {
+        await using var rig = await StartAsync(extraControllers: true);
+        var res = await rig.Host.SendAsync(HttpMethod.Get, "/api/home/probe/too-large", appHeaders: false);
+        Assert.Equal(HttpStatusCode.BadRequest, res.StatusCode);
+        Assert.Contains("INVALID_INPUT", await res.Content.ReadAsStringAsync());
+    }
+
     [Fact]
     public async Task Streams_beyond_the_cap_get_429_in_the_envelope_and_a_slot_frees_when_one_ends()
     {
@@ -821,4 +1028,19 @@ public class HomeLiveEndpointTests
         await using var again = await SseClient.OpenAsync(rig.Host);
         await again.NextNamedAsync("hello");
     }
+}
+
+/// <summary>A Home endpoint whose operation fails the way Kestrel does when a body exceeds the request size limit</summary>
+[Microsoft.AspNetCore.Mvc.ApiController]
+[Microsoft.AspNetCore.Mvc.Route("api/home/probe")]
+public class HomeProbeController : ContactsApi.WebApi.Controllers.HomeControllerBase
+{
+    public HomeProbeController(HomeOptions options, AdminEmails admin, Microsoft.Extensions.Logging.ILogger<HomeProbeController> logger)
+        : base(options, admin, logger)
+    {
+    }
+
+    [Microsoft.AspNetCore.Mvc.HttpGet("too-large")]
+    public Task<Microsoft.AspNetCore.Mvc.IActionResult> TooLarge() =>
+        Run<object>(_ => throw new Microsoft.AspNetCore.Http.BadHttpRequestException("Request body too large.", 413));
 }

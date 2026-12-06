@@ -526,6 +526,48 @@ public class HomeV2EndpointTests
     }
 
     [Fact]
+    public async Task A_prefs_document_naming_a_device_that_is_not_in_the_registry_is_400_and_nothing_is_stored()
+    {
+        await using var rig = await StartAsync();
+        var res = await rig.Host.SendAsync(HttpMethod.Put, "/api/home/v2/prefs",
+            content: Body($"{{\"devices\":{{\"{HomeFixture.Light}\":{{\"hidden\":true}},\"dev-made-up-by-the-browser\":{{\"name\":\"x\"}}}}}}"));
+        Assert.Equal(HttpStatusCode.BadRequest, res.StatusCode);
+        Assert.Equal("INVALID_INPUT", await ErrorCodeAsync(res));
+        Assert.Empty(rig.Prefs.Stored);
+    }
+
+    [Fact]
+    public async Task A_device_already_in_the_stored_choices_may_stay_after_it_left_the_registry()
+    {
+        await using var rig = await StartAsync();
+        const string gone = "dev-removed-from-home-assistant";
+        rig.Prefs.Stored["sub-" + Admin] = HomeFixture.PrefsJson(new Dictionary<string, string> { [gone] = "\"name\":\"Old lamp\"" });
+        var keep = await rig.Host.SendAsync(HttpMethod.Put, "/api/home/v2/prefs",
+            content: Body($"{{\"devices\":{{\"{gone}\":{{\"name\":\"Old lamp\"}},\"{HomeFixture.Light}\":{{\"hidden\":true}}}}}}"));
+        Assert.Equal(HttpStatusCode.OK, keep.StatusCode);
+        var drop = await rig.Host.SendAsync(HttpMethod.Put, "/api/home/v2/prefs", content: Body("{\"devices\":{}}"));
+        Assert.Equal(HttpStatusCode.OK, drop.StatusCode);
+        var readd = await rig.Host.SendAsync(HttpMethod.Put, "/api/home/v2/prefs", content: Body($"{{\"devices\":{{\"{gone}\":{{\"name\":\"x\"}}}}}}"));
+        Assert.Equal(HttpStatusCode.BadRequest, readd.StatusCode);
+    }
+
+    [Fact]
+    public async Task Hidden_devices_are_listed_read_only_with_no_actions()
+    {
+        await using var rig = await StartAsync();
+        Assert.Equal(HttpStatusCode.OK, (await rig.Host.SendAsync(HttpMethod.Put, "/api/home/v2/prefs",
+            content: Body($"{{\"devices\":{{\"{HomeFixture.Switcher}\":{{\"hidden\":true,\"controlEnabled\":true}}}}}}"))).StatusCode);
+        var state = await DataAsync(await rig.Host.SendAsync(HttpMethod.Get, "/api/home/v2/state?includeHidden=true", appHeaders: false));
+        var hidden = state.GetProperty("hiddenDevices").EnumerateArray().Single(d => d.GetProperty("id").GetString() == HomeFixture.Switcher);
+        Assert.True(hidden.GetProperty("hidden").GetBoolean());
+        Assert.All(hidden.GetProperty("entities").EnumerateArray(), e =>
+        {
+            Assert.True(e.GetProperty("readOnly").GetBoolean());
+            Assert.Empty(e.GetProperty("actions").EnumerateArray());
+        });
+    }
+
+    [Fact]
     public async Task A_missing_wrong_typed_or_oversized_prefs_body_is_400()
     {
         await using var rig = await StartAsync();

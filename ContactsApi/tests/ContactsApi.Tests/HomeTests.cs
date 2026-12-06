@@ -789,6 +789,19 @@ public class HomeEndpointTests
         Assert.False((await DataAsync(down)).GetProperty("reachable").GetBoolean());
     }
 
+    [Fact]
+    public async Task Health_says_when_home_assistant_refuses_the_websocket_token()
+    {
+        await using var host = await StartAsync(Ha());
+        Assert.Equal(JsonValueKind.Null, (await DataAsync(await host.GetAsync("/api/home/health"))).GetProperty("homeAssistantAuth").ValueKind);
+
+        host.Services.GetRequiredService<HomeAuthState>().Set(true);
+        Assert.Equal("refused", (await DataAsync(await host.GetAsync("/api/home/health"))).GetProperty("homeAssistantAuth").GetString());
+
+        host.Services.GetRequiredService<HomeAuthState>().Set(false);
+        Assert.Equal(JsonValueKind.Null, (await DataAsync(await host.GetAsync("/api/home/health"))).GetProperty("homeAssistantAuth").ValueKind);
+    }
+
     public static IEnumerable<object[]> HomeCalls() => new[]
     {
         new object[] { "GET", "/api/home/state" },

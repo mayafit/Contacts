@@ -71,9 +71,17 @@ public sealed class FakePrefsStore : IHomePrefsStore
     public Dictionary<string, HomePrefs> Stored { get; } = new();
     public int Calls;
 
+    /// <summary>When set, reading the choices throws it (the database is down)</summary>
+    public Exception? Fail { get; set; }
+
     public Task<HomePrefs> GetAsync(string owner, CancellationToken ct)
     {
         Interlocked.Increment(ref Calls);
+        if (Fail != null)
+        {
+            throw Fail;
+        }
+
         return Task.FromResult(Stored.GetValueOrDefault(owner) ?? HomePrefs.Empty);
     }
 

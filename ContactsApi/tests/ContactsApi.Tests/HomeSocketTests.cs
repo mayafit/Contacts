@@ -224,6 +224,62 @@ public class HomeSocketTests
         await Assert.ThrowsAsync<HomeUnavailableException>(() => socket.SendCommandAsync("get_states", null, default));
     }
 
+    [Fact]
+    public async Task A_command_sent_after_the_connection_ended_fails_at_once_not_after_its_timeout()
+    {
+        await using var server = await FakeHaWebSocketServer.StartAsync();
+        await using var socket = await Factory(server.BaseUrl, FakeHaWebSocketServer.Token, timeoutSeconds: 30).ConnectAsync(default);
+        await Assert.ThrowsAsync<HomeUnavailableException>(() => socket.SendCommandAsync("hangup", null, default));
+        await socket.Closed.WaitAsync(TimeSpan.FromSeconds(5));
+        var started = DateTime.UtcNow;
+        await Assert.ThrowsAsync<HomeUnavailableException>(() => socket.SendCommandAsync("get_states", null, default));
+        await Assert.ThrowsAsync<HomeUnavailableException>(() => socket.SubscribeAsync("subscribe_entities", null, default));
+        Assert.True(DateTime.UtcNow - started < TimeSpan.FromSeconds(2));
+    }
+
+    [Fact]
+    public async Task The_token_is_read_on_every_connect_so_a_rotated_one_is_used_and_a_refusal_is_recorded()
+    {
+        await using var server = await FakeHaWebSocketServer.StartAsync();
+        var options = new HomeOptions { BaseUrl = server.BaseUrl, AccessToken = "a-wrong-token-value", SocketCommandTimeoutSeconds = 5 };
+        var auth = new HomeAuthState();
+        var factory = new HomeAssistantSocketFactory(() => options, Microsoft.Extensions.Logging.Abstractions.NullLoggerFactory.Instance, auth);
+        Assert.Null(auth.Describe());
+
+        await Assert.ThrowsAsync<HomeAuthRefusedException>(() => factory.ConnectAsync(default));
+        Assert.True(auth.Refused);
+        Assert.Equal("refused", auth.Describe());
+
+        options.AccessToken = FakeHaWebSocketServer.Token;
+        await using var socket = await factory.ConnectAsync(default);
+        Assert.False(auth.Refused);
+        Assert.Null(auth.Describe());
+    }
+
+    [Fact]
+    public async Task The_registered_factory_follows_a_configuration_reload_without_a_restart()
+    {
+        await using var server = await FakeHaWebSocketServer.StartAsync();
+        var provider = new Microsoft.Extensions.Configuration.Memory.MemoryConfigurationProvider(new Microsoft.Extensions.Configuration.Memory.MemoryConfigurationSource())
+        {
+            { "Home:BaseUrl", server.BaseUrl },
+            { "Home:AccessToken", "a-wrong-token-value" }
+        };
+        var root = new Microsoft.Extensions.Configuration.ConfigurationRoot(new List<Microsoft.Extensions.Configuration.IConfigurationProvider> { provider });
+        var services = new ServiceCollection().AddLogging();
+        ContactsApi.WebApi.Services.HomeRegistration.AddHomeModule(services, root);
+        await using var sp = services.BuildServiceProvider();
+        var factory = sp.GetRequiredService<IHomeAssistantSocketFactory>();
+
+        await Assert.ThrowsAsync<HomeAuthRefusedException>(() => factory.ConnectAsync(default));
+        Assert.True(sp.GetRequiredService<HomeAuthState>().Refused);
+
+        provider.Set("Home:AccessToken", FakeHaWebSocketServer.Token);
+        root.Reload();
+        await using var socket = await factory.ConnectAsync(default);
+        Assert.False(sp.GetRequiredService<HomeAuthState>().Refused);
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData("")]
