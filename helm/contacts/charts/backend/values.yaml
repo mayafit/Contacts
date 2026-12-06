@@ -95,8 +95,14 @@ home:
     echo: ""
   # The device catalog (AD-59 rule 3): the only source of entity ids. Each item:
   #   id (slug), entityId, room, label, kind (switch|media_player|climate|appliance),
-  #   autoOffMinutes (optional, integer >= 1)
+  #   autoOffMinutes (optional, integer >= 1),
+  #   shutdownSensorEntityId (optional entity id of a timestamp sensor that holds the
+  #     moment the device switches itself off, e.g. the Switcher's
+  #     sensor.<name>_shutdown_time; the earlier of it and last change + autoOffMinutes wins)
   devices: []
   # Where Home Assistant is, as CIDRs: the backend may reach TCP 8123 there (the
   # NetworkPolicy has no home-network egress otherwise). Empty = no rule rendered.
+  # HA runs on rasp01's host network: list rasp01's node IP /32 and the home-assistant
+  # Service ClusterIP /32 (raspberry_deployment apps/home-assistant). HA's host nftables
+  # guard must also admit the backend's pod CIDR.
   egressCidrs: []

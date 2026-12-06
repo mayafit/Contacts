@@ -248,6 +248,9 @@ backend:
   # Home__AccessToken (the token of the non-admin HA user "echo") and the catalog below
   # is filled. egressCidrs opens TCP 8123 from the backend to Home Assistant (empty =
   # no rule). See charts/backend/values.yaml for the item fields.
+  # HA runs on rasp01's host network: list rasp01's node IP /32 and the home-assistant
+  # Service ClusterIP /32 (raspberry_deployment apps/home-assistant). HA's host nftables
+  # guard must also admit the backend's pod CIDR.
   home:
     enabled: false
     baseUrl: ""

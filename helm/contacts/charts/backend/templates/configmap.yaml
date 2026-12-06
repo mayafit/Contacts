@@ -54,5 +54,8 @@ data:
   {{- with $d.autoOffMinutes }}
   Home__Devices__{{ $i }}__AutoOffMinutes: {{ . | quote }}
   {{- end }}
+  {{- with $d.shutdownSensorEntityId }}
+  Home__Devices__{{ $i }}__ShutdownSensorEntityId: {{ . | quote }}
+  {{- end }}
   {{- end }}
   {{- end }}
