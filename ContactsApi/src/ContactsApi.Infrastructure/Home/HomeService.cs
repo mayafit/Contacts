@@ -20,32 +20,35 @@ public static class HomeRules
         [HomeCatalog.Climate] = new[] { "hvac_modes", "temperature", "current_temperature", "min_temp", "max_temp" }
     };
 
-    /// <summary>The attribute names a Switcher may report its own remaining time under</summary>
-    private static readonly string[] RemainingAttributes = { "remaining_time", "auto_off_time" };
+    /// <summary>How far in the past a shutdown sensor may be before it is ignored</summary>
+    private static readonly TimeSpan SensorPastTolerance = TimeSpan.FromMinutes(1);
+
+    /// <summary>How far ahead a shutdown sensor may be before it is ignored</summary>
+    private static readonly TimeSpan SensorMaxAhead = TimeSpan.FromDays(1);
 
     /// <summary>
     /// When the device switches itself off. The catalog rule is <c>lastChanged + AutoOffMinutes</c>
-    /// (AD-58 rule 2). If the entity also reports its own remaining time (<c>remaining_time</c> or
-    /// <c>auto_off_time</c>, as <c>H:MM:SS</c> text or seconds) the earlier of the two wins. Reading the
-    /// attribute is defensive: an absent or unreadable value is ignored. Null unless the device
-    /// is on and has an auto-off rule.
+    /// (AD-58 rule 2). If the device also has a shutdown timestamp sensor (the Switcher's
+    /// <c>shutdown_time</c>) its time counts too and the earlier of the two wins; a sensor time
+    /// more than a minute in the past or more than a day ahead is ignored. Null unless the
+    /// device is on and at least one of the two gives a time.
     /// </summary>
-    public static HomeAutoOff? AutoOff(DateTimeOffset now, string state, DateTimeOffset? lastChanged, int? autoOffMinutes,
-        IReadOnlyDictionary<string, JsonElement> attributes)
+    /// <param name="now">The current time</param>
+    /// <param name="state">The device's state</param>
+    /// <param name="lastChanged">When the state last changed</param>
+    /// <param name="autoOffMinutes">The catalog rule, if any</param>
+    /// <param name="sensorState">The shutdown sensor's state text, null when there is no sensor or it could not be read</param>
+    public static HomeAutoOff? AutoOff(DateTimeOffset now, string state, DateTimeOffset? lastChanged, int? autoOffMinutes, string? sensorState)
     {
-        if (autoOffMinutes is not > 0 || state != "on")
+        if (state != "on")
         {
             return null;
         }
 
-        DateTimeOffset? at = lastChanged?.AddMinutes(autoOffMinutes.Value);
-        foreach (var name in RemainingAttributes)
+        DateTimeOffset? at = autoOffMinutes is > 0 ? lastChanged?.AddMinutes(autoOffMinutes.Value) : null;
+        if (SensorTime(now, sensorState) is { } reported)
         {
-            if (attributes.TryGetValue(name, out var v) && ReadSeconds(v) is { } secs && secs > 0)
-            {
-                var reported = now.AddSeconds(secs);
-                at = at == null || reported < at ? reported : at;
-            }
+            at = at == null || reported < at ? reported : at;
         }
 
         if (at is not { } when)
@@ -54,6 +57,17 @@ public static class HomeRules
         }
 
         return new HomeAutoOff(when, Math.Max(0, (long)Math.Floor((when - now).TotalSeconds)));
+    }
+
+    private static DateTimeOffset? SensorTime(DateTimeOffset now, string? sensorState)
+    {
+        if (string.IsNullOrWhiteSpace(sensorState)
+            || !DateTimeOffset.TryParse(sensorState, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var t))
+        {
+            return null;
+        }
+
+        return t < now - SensorPastTolerance || t > now + SensorMaxAhead ? null : t;
     }
 
     /// <summary>The allow-listed attributes of a kind (the mode of a climate device comes from its state)</summary>
@@ -117,30 +131,6 @@ public static class HomeRules
         };
 
     private static bool Same(string a, string? b) => !string.IsNullOrEmpty(b) && string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
-
-    private static double? ReadSeconds(JsonElement v)
-    {
-        if (v.ValueKind == JsonValueKind.Number && v.TryGetDouble(out var n))
-        {
-            return n;
-        }
-
-        if (v.ValueKind == JsonValueKind.String)
-        {
-            var s = v.GetString();
-            if (TimeSpan.TryParse(s, CultureInfo.InvariantCulture, out var span))
-            {
-                return span.TotalSeconds;
-            }
-
-            if (double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out var d))
-            {
-                return d;
-            }
-        }
-
-        return null;
-    }
 }
 
 /// <summary>The Home module's operations, called by the controller</summary>
@@ -180,7 +170,13 @@ public class HomeService
     /// <param name="ct">Cancellation</param>
     public async Task<HomeDeviceDto> ActAsync(string ownerId, string deviceId, string action, HomeActionRequest? body, CancellationToken ct)
     {
-        var call = _catalog.Plan(deviceId, action, body, out var device);
+        IReadOnlyDictionary<string, JsonElement>? attributes = null;
+        if (_catalog.TryGet(deviceId, out var known) && HomeCatalog.NeedsState(known.Kind, action))
+        {
+            attributes = (await _client.GetStateAsync(known.EntityId, ct))?.Attributes;
+        }
+
+        var call = _catalog.Plan(deviceId, action, body, out var device, attributes);
         _logger.LogInformation("Home action {Action} on device {DeviceId} by Owner {OwnerId}", action, device.Id, ownerId);
         await _client.CallServiceAsync(call, ct);
         return await ReadDeviceAsync(device, ct);
@@ -232,9 +228,29 @@ public class HomeService
         var now = _time.GetUtcNow();
         var value = state?.State ?? "unknown";
         var attributes = state?.Attributes ?? new Dictionary<string, JsonElement>();
+        var sensorState = value == "on" ? await ReadShutdownSensorAsync(device, ct) : null;
         return new HomeDeviceDto(device.Id, device.Label, device.Room, device.Kind, device.EntityId, value,
             value is not ("unavailable" or "unknown"), state?.LastChanged,
-            HomeRules.AutoOff(now, value, state?.LastChanged, device.AutoOffMinutes, attributes),
+            HomeRules.AutoOff(now, value, state?.LastChanged, device.AutoOffMinutes, sensorState),
             HomeRules.Attributes(device.Kind, value, attributes), HomeCatalog.ActionsFor(device.Kind));
+    }
+
+    /// <summary>The shutdown sensor's state; a missing or failing sensor is ignored, it must never fail /state</summary>
+    private async Task<string?> ReadShutdownSensorAsync(HomeDeviceConfig device, CancellationToken ct)
+    {
+        if (device.ShutdownSensorEntityId == null)
+        {
+            return null;
+        }
+
+        try
+        {
+            return (await _client.GetStateAsync(device.ShutdownSensorEntityId, ct))?.State;
+        }
+        catch (Exception ex) when (ex is HomeUnavailableException or HomeUpstreamException)
+        {
+            _logger.LogWarning(ex, "Shutdown sensor of device {DeviceId} could not be read and is ignored", device.Id);
+            return null;
+        }
     }
 }

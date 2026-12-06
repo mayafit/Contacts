@@ -38,6 +38,12 @@ public class HomeDeviceConfig
 
     /// <summary>The auto-off rule in minutes (AD-58 rule 2), when the device has one</summary>
     public int? AutoOffMinutes { get; set; }
+
+    /// <summary>
+    /// The entity id of a timestamp sensor holding the moment the device switches itself off
+    /// (the Switcher's <c>sensor.&lt;name&gt;_shutdown_time</c>), when the device has one
+    /// </summary>
+    public string? ShutdownSensorEntityId { get; set; }
 }
 
 /// <summary>

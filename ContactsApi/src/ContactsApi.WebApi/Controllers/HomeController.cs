@@ -19,6 +19,8 @@ namespace ContactsApi.WebApi.Controllers;
 [Route("api/home")]
 public class HomeController : ControllerBase
 {
+    private const int DefaultActivityHours = 24;
+
     private readonly HomeService _home;
     private readonly HomeOptions _options;
     private readonly AdminEmails _admin;
@@ -39,10 +41,8 @@ public class HomeController : ControllerBase
 
     /// <summary>What happened to the devices in the last hours (1 to 168, default 24), newest first</summary>
     [HttpGet("activity")]
-    public Task<IActionResult> Activity([FromQuery] int hours = 24) =>
-        Run(_ => hours is < 1 or > 168
-            ? throw new HomeInvalidInputException("hours must be 1 to 168.")
-            : _home.GetActivityAsync(hours, HttpContext.RequestAborted));
+    public Task<IActionResult> Activity([FromQuery] string? hours = null) =>
+        Run(_ => _home.GetActivityAsync(ParseHours(hours), HttpContext.RequestAborted));
 
     /// <summary>Whether Home Assistant answers, its version and the last backup</summary>
     [HttpGet("health")]
@@ -55,6 +55,23 @@ public class HomeController : ControllerBase
         Run(async owner => await _home.ActAsync(owner, id, actionName, await ReadBodyAsync(), HttpContext.RequestAborted));
 
     /// <summary>
+    /// The hours query value, parsed here and not by model binding so that the admin gate runs
+    /// first: a bad value is a 400 only for an admin. Absent means 24.
+    /// </summary>
+    private static int ParseHours(string? hours)
+    {
+        if (hours == null)
+        {
+            return DefaultActivityHours;
+        }
+
+        return int.TryParse(hours, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var value)
+            && value is >= 1 and <= 168
+            ? value
+            : throw new HomeInvalidInputException("hours must be 1 to 168.");
+    }
+
+    /// <summary>
     /// The optional JSON body, read here and not by model binding so that a caller who is not
     /// an admin gets 404 even with a malformed body (the gate runs first)
     /// </summary>
@@ -63,6 +80,11 @@ public class HomeController : ControllerBase
         if (Request.ContentLength is null or 0)
         {
             return null;
+        }
+
+        if (!Request.HasJsonContentType())
+        {
+            throw new HomeInvalidInputException("The body must be JSON (Content-Type: application/json).");
         }
 
         try

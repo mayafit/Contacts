@@ -125,7 +125,7 @@ public class HomeAssistantClient
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or OperationCanceledException && !ct.IsCancellationRequested)
         {
-            _logger.LogWarning("Home Assistant is unreachable ({Kind})", ex is HttpRequestException ? "connection" : "timeout");
+            _logger.LogWarning(ex, "Home Assistant is unreachable ({Kind})", ex is HttpRequestException ? "connection" : "timeout");
             throw new HomeUnavailableException("Home Assistant is unreachable.", ex);
         }
 

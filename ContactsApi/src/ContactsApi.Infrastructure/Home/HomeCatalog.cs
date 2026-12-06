@@ -4,6 +4,7 @@
  * @module ContactsApi.Infrastructure.Home
  */
 using System.Globalization;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging;
 
@@ -17,7 +18,7 @@ public record HomeServiceCall(string Domain, string Service, IReadOnlyDictionary
 
 /// <summary>
 /// The configured devices with what Echo may do to each kind. Devices whose entry is malformed
-/// (unknown kind, an entity id that is not <c>domain.object_id</c>, a duplicate slug) are left
+/// (unknown kind, an entity id that is not <c>domain.object_id</c>, a duplicate slug or entity id) are left
 /// out, so a configuration mistake can never widen what Echo can reach.
 /// </summary>
 public sealed partial class HomeCatalog
@@ -65,8 +66,11 @@ public sealed partial class HomeCatalog
             var id = (d.Id ?? string.Empty).Trim();
             var kind = (d.Kind ?? string.Empty).Trim();
             var entity = (d.EntityId ?? string.Empty).Trim();
+            var sensor = string.IsNullOrWhiteSpace(d.ShutdownSensorEntityId) ? null : d.ShutdownSensorEntityId.Trim();
             if (!SlugPattern().IsMatch(id) || !KindActions.ContainsKey(kind) || !EntityPattern().IsMatch(entity)
-                || d.AutoOffMinutes is < 1 || _devices.ContainsKey(id))
+                || (sensor != null && !EntityPattern().IsMatch(sensor))
+                || d.AutoOffMinutes is < 1 || _devices.ContainsKey(id)
+                || _devices.Values.Any(x => string.Equals(x.EntityId, entity, StringComparison.Ordinal)))
             {
                 logger?.LogWarning("Home device entry {DeviceId} is invalid or a duplicate and is ignored", id);
                 continue;
@@ -75,7 +79,7 @@ public sealed partial class HomeCatalog
             _devices[id] = new HomeDeviceConfig
             {
                 Id = id, EntityId = entity, Kind = kind, Label = d.Label ?? id, Room = d.Room ?? string.Empty,
-                AutoOffMinutes = d.AutoOffMinutes
+                AutoOffMinutes = d.AutoOffMinutes, ShutdownSensorEntityId = sensor
             };
         }
     }
@@ -105,15 +109,28 @@ public sealed partial class HomeCatalog
     public static IReadOnlyList<string> ActionsFor(string kind) => KindActions.TryGetValue(kind, out var a) ? a : Array.Empty<string>();
 
     /// <summary>
+    /// Whether the action's value is checked against what the device reports (its source list,
+    /// HVAC modes and temperature range), so the caller must read the state before planning
+    /// </summary>
+    public static bool NeedsState(string kind, string? action) =>
+        action is "select_source" or "set_hvac_mode" or "set_temperature" && ActionsFor(kind).Contains(action, StringComparer.Ordinal);
+
+    /// <summary>
     /// Checks a request against the catalog and builds the Home Assistant call.
     /// </summary>
     /// <param name="deviceId">The slug from the URL</param>
     /// <param name="action">The action from the URL</param>
     /// <param name="body">The optional body</param>
     /// <param name="device">The catalog entry when the check passes</param>
+    /// <param name="attributes">
+    /// The device's current attributes (see <see cref="NeedsState"/>). <c>select_source</c> needs its
+    /// <c>source_list</c>; <c>set_hvac_mode</c> uses <c>hvac_modes</c> and <c>set_temperature</c>
+    /// <c>min_temp</c>/<c>max_temp</c> when present
+    /// </param>
     /// <returns>The service call</returns>
     /// <exception cref="HomeInvalidInputException">Unknown device, an action the kind does not allow, or a value out of range</exception>
-    public HomeServiceCall Plan(string? deviceId, string? action, HomeActionRequest? body, out HomeDeviceConfig device)
+    public HomeServiceCall Plan(string? deviceId, string? action, HomeActionRequest? body, out HomeDeviceConfig device,
+        IReadOnlyDictionary<string, JsonElement>? attributes = null)
     {
         if (!TryGet(deviceId, out device))
         {
@@ -144,23 +161,39 @@ public sealed partial class HomeCatalog
                     : throw new HomeInvalidInputException("volume must be 0 to 1.");
                 return new HomeServiceCall(domain, action, data);
             case "select_source":
-                data["source"] = ValidText(body.Source, 100) ?? throw new HomeInvalidInputException("source is required.");
+                var source = ValidText(body.Source, 100) ?? throw new HomeInvalidInputException("source is required.");
+                data["source"] = StringList(attributes, "source_list").Contains(source, StringComparer.Ordinal)
+                    ? source
+                    : throw new HomeInvalidInputException("source is not one of the device's sources.");
                 return new HomeServiceCall(domain, action, data);
             case "set_hvac_mode":
+                var reported = StringList(attributes, "hvac_modes");
                 data["hvac_mode"] = body.Mode != null && HvacModes.Contains(body.Mode, StringComparer.Ordinal)
+                    && (reported.Count == 0 || reported.Contains(body.Mode, StringComparer.Ordinal))
                     ? body.Mode
-                    : throw new HomeInvalidInputException("mode is not a known mode.");
+                    : throw new HomeInvalidInputException("mode is not a mode of this device.");
                 return new HomeServiceCall(domain, action, data);
             case "set_temperature":
-                data["temperature"] = body.Temperature is { } t && t >= MinTemperature && t <= MaxTemperature
+                var low = Math.Max(MinTemperature, Number(attributes, "min_temp") ?? MinTemperature);
+                var high = Math.Min(MaxTemperature, Number(attributes, "max_temp") ?? MaxTemperature);
+                data["temperature"] = body.Temperature is { } t && t >= low && t <= high
                     ? t
                     : throw new HomeInvalidInputException(string.Create(CultureInfo.InvariantCulture,
-                        $"temperature must be {MinTemperature} to {MaxTemperature}."));
+                        $"temperature must be {low} to {high}."));
                 return new HomeServiceCall(domain, action, data);
             default:
                 throw new HomeInvalidInputException("That action is not allowed for this device.");
         }
     }
+
+    private static IReadOnlyList<string> StringList(IReadOnlyDictionary<string, JsonElement>? attributes, string name) =>
+        attributes != null && attributes.TryGetValue(name, out var v) && v.ValueKind == JsonValueKind.Array
+            ? v.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.String).Select(e => e.GetString()!).ToList()
+            : Array.Empty<string>();
+
+    private static double? Number(IReadOnlyDictionary<string, JsonElement>? attributes, string name) =>
+        attributes != null && attributes.TryGetValue(name, out var v) && v.ValueKind == JsonValueKind.Number
+            && v.TryGetDouble(out var n) && double.IsFinite(n) ? n : null;
 
     private static string? ValidText(string? value, int max)
     {
