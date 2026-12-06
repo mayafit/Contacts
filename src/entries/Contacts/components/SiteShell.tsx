@@ -1,6 +1,6 @@
 /**
  * @fileoverview The personal site's frame: an area rail (bottom bar on phones)
- * and the areas, Contacts and Atlas
+ * and the areas: Contacts, Atlas and (when enabled) Home
  * @module Contacts/components/SiteShell
  */
 
@@ -8,24 +8,33 @@ import React, { useEffect } from 'react';
 import { useSelector } from 'react-redux';
 import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router';
 import { Box, ButtonBase, Tooltip, Typography } from '@mui/material';
-import { ContactPhone, Map as MapIcon, Settings as SettingsIcon } from '@mui/icons-material';
-import { selectIsAuthenticated } from '../redux/slices/auth/selectors';
+import {
+  ContactPhone,
+  Home as HomeIcon,
+  Map as MapIcon,
+  Settings as SettingsIcon,
+} from '@mui/icons-material';
+import { selectHomeEnabled, selectIsAuthenticated } from '../redux/slices/auth/selectors';
 import SignedOutHome from './SignedOutHome';
 import { ContactsWorkspace } from './ContactsHome';
 import AtlasHome from '../atlas/AtlasHome';
+import HomePage from '../home/HomePage';
 import SettingsPage from '../settings/SettingsPage';
 import { tokens } from '../theme/contactsTheme';
 import { fs } from '../settings/uiSettings';
 
-const AREAS = [
+const BASE_AREAS = [
   { path: '/contacts', label: 'Contacts', icon: <ContactPhone /> },
   { path: '/atlas', label: 'Atlas', icon: <MapIcon /> },
 ];
 
+/** Home comes after Atlas, and only when /api/auth/status said homeEnabled (Epic 23) */
+const HOME_AREA = { path: '/home', label: 'Home', icon: <HomeIcon /> };
+
 const LAST_AREA = 'site.lastArea';
 
 /** Opens the area used last (Contacts the first time) */
-const LastArea: React.FC = () => {
+const LastArea: React.FC<{ areas: readonly { path: string }[] }> = ({ areas }) => {
   let last = '/contacts';
   try {
     last = localStorage.getItem(LAST_AREA) ?? last;
@@ -34,7 +43,7 @@ const LastArea: React.FC = () => {
   }
   const { search } = useLocation();
   return (
-    <Navigate to={`${AREAS.some((a) => a.path === last) ? last : '/contacts'}${search}`} replace />
+    <Navigate to={`${areas.some((a) => a.path === last) ? last : '/contacts'}${search}`} replace />
   );
 };
 
@@ -46,7 +55,9 @@ const SiteShell: React.FC = () => {
   const isAuthenticated = useSelector(selectIsAuthenticated);
   const location = useLocation();
   const navigate = useNavigate();
-  const current = AREAS.find((a) => location.pathname.startsWith(a.path));
+  const homeEnabled = useSelector(selectHomeEnabled);
+  const areas = homeEnabled ? [...BASE_AREAS, HOME_AREA] : BASE_AREAS;
+  const current = areas.find((a) => location.pathname.startsWith(a.path));
 
   useEffect(() => {
     if (current) {
@@ -93,7 +104,7 @@ const SiteShell: React.FC = () => {
         }}
       >
         {[
-          ...AREAS,
+          ...areas,
           // Settings sit apart at the end of the rail; not an Area, so never a landing page (FR-68)
           { path: '/settings', label: 'Settings', icon: <SettingsIcon /> },
         ].map((a) => {
@@ -128,8 +139,9 @@ const SiteShell: React.FC = () => {
         <Routes>
           <Route path="/contacts" element={<ContactsWorkspace />} />
           <Route path="/atlas" element={<AtlasHome />} />
+          {homeEnabled && <Route path="/home" element={<HomePage />} />}
           <Route path="/settings" element={<SettingsPage />} />
-          <Route path="*" element={<LastArea />} />
+          <Route path="*" element={<LastArea areas={areas} />} />
         </Routes>
       </Box>
     </Box>

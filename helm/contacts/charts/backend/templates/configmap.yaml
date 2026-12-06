@@ -29,3 +29,33 @@ data:
   # The route-quality service (/internal/v1, cluster-only); its token comes from Vault
   Routes__ServiceUrl: {{ printf "http://%s-routes:%v" .Release.Name (.Values.routes.port | int) | quote }}
   {{- end }}
+  # Home (Epic 23): the module and its catalog. The token is not here: Home__AccessToken
+  # comes from Vault (secret/data/contacts) through the agent template
+  Home__Enabled: {{ .Values.home.enabled | quote }}
+  {{- if .Values.home.enabled }}
+  {{- with .Values.home.baseUrl }}
+  Home__BaseUrl: {{ . | quote }}
+  {{- end }}
+  {{- with .Values.home.users.owner }}
+  Home__Users__Owner: {{ . | quote }}
+  {{- end }}
+  {{- with .Values.home.users.aiAssistant }}
+  Home__Users__AiAssistant: {{ . | quote }}
+  {{- end }}
+  {{- with .Values.home.users.echo }}
+  Home__Users__Echo: {{ . | quote }}
+  {{- end }}
+  {{- range $i, $d := .Values.home.devices }}
+  Home__Devices__{{ $i }}__Id: {{ $d.id | quote }}
+  Home__Devices__{{ $i }}__EntityId: {{ $d.entityId | quote }}
+  Home__Devices__{{ $i }}__Room: {{ $d.room | quote }}
+  Home__Devices__{{ $i }}__Label: {{ $d.label | quote }}
+  Home__Devices__{{ $i }}__Kind: {{ $d.kind | quote }}
+  {{- with $d.autoOffMinutes }}
+  Home__Devices__{{ $i }}__AutoOffMinutes: {{ . | quote }}
+  {{- end }}
+  {{- with $d.shutdownSensorEntityId }}
+  Home__Devices__{{ $i }}__ShutdownSensorEntityId: {{ . | quote }}
+  {{- end }}
+  {{- end }}
+  {{- end }}

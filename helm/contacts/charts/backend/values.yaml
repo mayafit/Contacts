@@ -77,3 +77,32 @@ networkPolicy:
 routes:
   enabled: false
   port: 8080
+
+# Home (Epic 23, AD-59): the Home module reads and controls the home through Home
+# Assistant as Echo's own non-admin user. Off by default: the backend answers 404 on
+# /api/home/* and the app hides Home. The access token is NEVER set here: it is the
+# Vault key Home__AccessToken in secret/data/contacts (rendered as an env var by the
+# Vault Agent template with every other key of that path).
+home:
+  enabled: false
+  # Config only, never user input. Leave empty for the in-cluster default
+  # (http://home-assistant.home-assistant.svc.cluster.local:8123)
+  baseUrl: ""
+  # Home Assistant user ids (not secrets): who acted in the activity feed
+  users:
+    owner: ""
+    aiAssistant: ""
+    echo: ""
+  # The device catalog (AD-59 rule 3): the only source of entity ids. Each item:
+  #   id (slug), entityId, room, label, kind (switch|media_player|climate|appliance),
+  #   autoOffMinutes (optional, integer >= 1),
+  #   shutdownSensorEntityId (optional entity id of a timestamp sensor that holds the
+  #     moment the device switches itself off, e.g. the Switcher's
+  #     sensor.<name>_shutdown_time; the earlier of it and last change + autoOffMinutes wins)
+  devices: []
+  # Where Home Assistant is, as CIDRs: the backend may reach TCP 8123 there (the
+  # NetworkPolicy has no home-network egress otherwise). Empty = no rule rendered.
+  # HA runs on rasp01's host network: list rasp01's node IP /32 and the home-assistant
+  # Service ClusterIP /32 (raspberry_deployment apps/home-assistant). HA's host nftables
+  # guard must also admit the backend's pod CIDR.
+  egressCidrs: []

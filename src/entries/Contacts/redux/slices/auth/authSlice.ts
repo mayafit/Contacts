@@ -29,7 +29,7 @@ const initialState: AuthState = {
  * Verifies if user has valid session cookie
  */
 export const checkAuthStatus = createAsyncThunk<
-  { isAuthenticated: boolean; user?: User },
+  { isAuthenticated: boolean; homeEnabled?: boolean; user?: User },
   void,
   { rejectValue: AppError }
 >('auth/checkAuthStatus', async (_, { rejectWithValue }) => {
@@ -98,6 +98,7 @@ const authSlice = createSlice({
       state.accessToken = null;
       state.tokenExpiry = null;
       state.isAuthenticated = false;
+      state.homeEnabled = false;
       state.error = null;
     },
 
@@ -144,6 +145,7 @@ const authSlice = createSlice({
       .addCase(checkAuthStatus.fulfilled, (state, action) => {
         state.isLoading = false;
         state.isAuthenticated = action.payload.isAuthenticated;
+        state.homeEnabled = action.payload.isAuthenticated && action.payload.homeEnabled === true;
         state.user = action.payload.isAuthenticated ? (action.payload.user ?? state.user) : null;
 
         // DIAGNOSTIC: This will show in Redux DevTools console
@@ -161,6 +163,7 @@ const authSlice = createSlice({
           timestamp: new Date().toISOString(),
         };
         state.isAuthenticated = false;
+        state.homeEnabled = false;
         state.user = null;
       })
       // Logout pending
@@ -174,6 +177,7 @@ const authSlice = createSlice({
         state.accessToken = null;
         state.tokenExpiry = null;
         state.isAuthenticated = false;
+        state.homeEnabled = false;
         state.error = null;
       })
       // Logout rejected

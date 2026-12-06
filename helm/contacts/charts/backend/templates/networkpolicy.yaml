@@ -105,6 +105,18 @@ spec:
           protocol: TCP
         {{- end }}
     {{- end }}
+    {{- with .Values.home.egressCidrs }}
+    # Home Assistant (Epic 23, AD-59): TCP 8123 to the configured addresses only. The
+    # blanket 443 rule below excludes private ranges, so this is the one way in
+    - to:
+        {{- range . }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- end }}
+      ports:
+        - port: 8123
+          protocol: TCP
+    {{- end }}
     - to:
         - ipBlock:
             cidr: 0.0.0.0/0
