@@ -44,7 +44,9 @@ import type {
   HomeActivity,
   HomeDevice,
   HomeHealth,
-  HomeState,
+  HomeHistory,
+  HomePrefsDoc,
+  HomeStateV2,
 } from '../../entries/Contacts/home/types';
 
 /** One ingest batch */
@@ -851,12 +853,18 @@ export class BackendApiClient {
   // Home (Home Assistant devices, activity, health; Epic 23)
   // ===================================
 
-  /** Every catalogued device with its current state */
-  async homeState(): Promise<HomeState> {
-    return unwrap(await this.request<HomeState>('/home/state'), 'Home state failed');
+  /**
+   * Rooms, devices with their entities and allowed actions, and whole-home data (API v2).
+   * @param includeHidden - Also list the devices the Owner hid, so they can be shown again
+   */
+  async homeState(includeHidden = false): Promise<HomeStateV2> {
+    return unwrap(
+      await this.request<HomeStateV2>(`/home/v2/state${includeHidden ? '?includeHidden=true' : ''}`),
+      'Home state failed',
+    );
   }
 
-  /** What happened in the last `hours` hours, newest first */
+  /** What happened in the last `hours` hours, newest first (v1 feed, unchanged) */
   async homeActivity(hours = 24): Promise<HomeActivity> {
     const h = Math.min(168, Math.max(1, Math.trunc(hours)));
     return unwrap(
@@ -865,29 +873,77 @@ export class BackendApiClient {
     );
   }
 
-  /** Home Assistant reachability, version and last backup */
+  /** Home Assistant reachability, version, last backup and whether it refused Echo's token (v1) */
   async homeHealth(): Promise<HomeHealth> {
     return unwrap(await this.request<HomeHealth>('/home/health'), 'Home health failed');
   }
 
   /**
-   * Runs one allowed action on a device; resolves to the device as re-read after it.
-   * @param deviceId - Catalog id (never a Home Assistant entity id)
+   * Runs one allowed action on an entity; resolves to the device as re-read after it.
+   * @param entityId - Home Assistant entity id (encoded here)
    * @param action - Action name, e.g. turn_on_with_timer
-   * @param body - Action parameters (minutes, volume, source, mode, temperature)
+   * @param body - Action parameters; the server rejects unknown fields
    */
   async homeAction(
-    deviceId: string,
+    entityId: string,
     action: string,
     body: HomeActionBody = {},
   ): Promise<HomeDevice> {
     return unwrap(
       await this.request<HomeDevice>(
-        `/home/devices/${encodeURIComponent(deviceId)}/actions/${encodeURIComponent(action)}`,
+        `/home/v2/entities/${encodeURIComponent(entityId)}/actions/${encodeURIComponent(action)}`,
         { method: 'POST', body: JSON.stringify(body) },
       ),
       'Home action failed',
     );
+  }
+
+  /**
+   * A downsampled series of one entity, for a sparkline.
+   * @param entityId - Home Assistant entity id (encoded here)
+   * @param hours - 1 to 48
+   */
+  async homeHistory(entityId: string, hours = 24): Promise<HomeHistory> {
+    const h = Math.min(48, Math.max(1, Math.trunc(hours)));
+    return unwrap(
+      await this.request<HomeHistory>(`/home/v2/history/${encodeURIComponent(entityId)}?hours=${h}`),
+      'Home history failed',
+    );
+  }
+
+  /** The Owner's choices (names, rooms, hidden, order, control, merge groups) */
+  async homeGetPrefs(): Promise<HomePrefsDoc> {
+    return unwrap(await this.request<HomePrefsDoc>('/home/v2/prefs'), 'Home choices failed');
+  }
+
+  /** Replaces the Owner's choices; resolves to the document as stored */
+  async homePutPrefs(doc: HomePrefsDoc): Promise<HomePrefsDoc> {
+    return unwrap(
+      await this.request<HomePrefsDoc>('/home/v2/prefs', {
+        method: 'PUT',
+        body: JSON.stringify(doc),
+      }),
+      'Saving the Home choices failed',
+    );
+  }
+
+  /**
+   * Address of an entity's artwork, only for the paths the server itself hands out.
+   * @param picture - `Entity.picture` as /state returned it
+   * @param version - Changes when the artwork may have changed (the entity's last change)
+   * @returns Absolute address, or null when the path is not an image path of the v2 API
+   */
+  homeImageUrl(picture: string | null | undefined, version?: string | null): string | null {
+    if (!picture || !/^\/api\/home\/v2\/entities\/[A-Za-z0-9_.%-]+\/image$/.test(picture)) {
+      return null;
+    }
+    const origin = new URL(this.baseUrl, window.location.origin).origin;
+    return `${origin}${picture}${version ? `?v=${encodeURIComponent(version)}` : ''}`;
+  }
+
+  /** Address of the live Server-Sent Events stream, for EventSource */
+  homeLiveUrl(): string {
+    return `${this.baseUrl}/home/v2/live`;
   }
 
   // ===================================

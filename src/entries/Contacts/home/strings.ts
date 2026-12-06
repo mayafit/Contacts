@@ -1,169 +1,390 @@
 /**
- * @fileoverview Texts of the Home area in Hebrew (FR-04) and English. The app has no
- * wider i18n library yet, so Home keeps its own small dictionary; the language
- * follows the browser, Hebrew when it is Hebrew.
+ * @fileoverview Texts of the Home tab in English and Hebrew (FR-04). Every key holds both
+ * languages in one tuple, so a key cannot exist in one language only. The app has no wider
+ * i18n library yet; the language is the Owner's choice in the tab, else the browser's.
  * @module Contacts/home/strings
  */
 
-/** Every text on the Home page */
-export interface HomeStrings {
-  devices: string;
-  activity: string;
-  aiAccess: string;
-  health: string;
-  loading: string;
-  noDevices: string;
-  noActivity: string;
-  noAiActivity: string;
-  unreachableTitle: string;
-  unreachableBody: string;
-  retry: string;
-  loadError: string;
-  unavailable: string;
-  on: string;
-  off: string;
-  turnOn: string;
-  turnOff: string;
-  onForMinutes: (m: number) => string;
-  autoOffIn: (t: string) => string;
-  volume: string;
-  source: string;
-  mode: string;
-  temperature: string;
-  lower: string;
-  raise: string;
-  readOnly: string;
-  actionFailed: string;
-  actionUnreachable: string;
-  actionRejected: string;
-  actors: Record<string, string>;
-  aiNote: string;
-  runbookCut: string;
-  runbookRotate: string;
-  runbookSetup: string;
-  healthReachable: string;
-  healthUnreachable: string;
-  version: string;
-  lastBackup: string;
-  unknown: string;
-  otherRoom: string;
-}
+import type { AttentionItem, BriefSentence } from './brief';
 
-const en: HomeStrings = {
-  devices: 'Devices',
-  activity: 'Activity, last 24 hours',
-  aiAccess: 'AI access',
-  health: 'Health',
-  loading: 'Loading…',
-  noDevices: 'No devices are set up.',
-  noActivity: 'Nothing happened in the last 24 hours.',
-  noAiActivity: 'The AI assistant did nothing in the last 24 hours.',
-  unreachableTitle: 'Home Assistant is not reachable',
-  unreachableBody: 'Devices cannot be read or changed right now. The rest of Echo is not affected.',
-  retry: 'Try again',
-  loadError: 'Could not load the devices.',
-  unavailable: 'Unavailable',
-  on: 'On',
-  off: 'Off',
-  turnOn: 'On',
-  turnOff: 'Off',
-  onForMinutes: (m) => `On for ${m} min`,
-  autoOffIn: (t) => `Turns off in ${t}`,
-  volume: 'Volume',
-  source: 'Source',
-  mode: 'Mode',
-  temperature: 'Temperature',
-  lower: 'Lower',
-  raise: 'Raise',
-  readOnly: 'Read only',
-  actionFailed: 'Home Assistant rejected the action.',
-  actionUnreachable: 'Home Assistant is not reachable.',
-  actionRejected: 'That action is not allowed for this device.',
-  actors: {
-    owner: 'Owner',
-    ai: 'AI',
-    echo: 'Echo',
-    automation: 'Automation',
-    device: 'Device',
-    unknown: 'Unknown',
-  },
-  aiNote:
+/** Supported languages */
+export type HomeLang = 'en' | 'he';
+
+/** Each text: [English, Hebrew]. Placeholders are {0}, {1}. */
+const L = {
+  home: ['Home', 'בית'],
+  lang_aria: ['Switch language', 'החלפת שפה'],
+  theme_aria: ['Switch light or dark theme', 'מעבר בין מצב בהיר לכהה'],
+  live_on: ['Live', 'חי'],
+  live_poll: ['Updating every 10 s', 'מתעדכן כל 10 שנ׳'],
+  show_hidden: ['Hidden devices', 'מכשירים מוסתרים'],
+  hidden_h: ['Hidden devices', 'מכשירים מוסתרים'],
+  hidden_none: ['No hidden devices.', 'אין מכשירים מוסתרים.'],
+  restore: ['Show again', 'הצגה מחדש'],
+  brief_h: ['Home brief', 'סיכום הבית'],
+  brief_meta: [
+    'Worked out by Echo from live device state. Nothing is sent to an AI.',
+    'מחושב על ידי Echo לפי מצב המכשירים. שום דבר לא נשלח ל-AI.',
+  ],
+  attn_h: ['Needs attention', 'דורש תשומת לב'],
+  attn_ok: ['All good. Nothing needs you.', 'הכול תקין. אין מה לעשות.'],
+  whole_aria: ['Whole home', 'כל הבית'],
+  rooms_h: ['Rooms', 'חדרים'],
+  act_h: ['Activity, last 24 hours', 'פעילות ב-24 השעות האחרונות'],
+  act_none: ['Nothing happened in the last 24 hours.', 'לא קרה דבר ב-24 השעות האחרונות.'],
+  ai_h: ['AI access', 'גישת AI'],
+  ai_none: [
+    'The AI assistant did nothing in the last 24 hours.',
+    'עוזר ה-AI לא עשה דבר ב-24 השעות האחרונות.',
+  ],
+  ai_note: [
     'Cutting AI access needs a Home Assistant admin; follow the runbook. There is no switch here.',
-  runbookCut: 'Runbook: cut AI access',
-  runbookRotate: 'Runbook: rotate tokens',
-  runbookSetup: 'Setup runbook',
-  healthReachable: 'Home Assistant is reachable',
-  healthUnreachable: 'Home Assistant is not reachable',
-  version: 'Version',
-  lastBackup: 'Last backup',
-  unknown: 'Unknown',
-  otherRoom: 'Other',
-};
+    'ניתוק גישת AI דורש מנהל Home Assistant; יש לפעול לפי המדריך. אין כאן מתג.',
+  ],
+  rb_cut: ['Runbook: cut AI access', 'מדריך: ניתוק גישת AI'],
+  rb_rotate: ['Runbook: rotate tokens', 'מדריך: החלפת אסימונים'],
+  rb_setup: ['Setup runbook', 'מדריך התקנה'],
+  health_h: ['Health', 'בריאות המערכת'],
+  h_ok: ['Home Assistant is reachable', 'Home Assistant זמין'],
+  h_down: ['Home Assistant is not reachable', 'Home Assistant אינו זמין'],
+  h_refused: [
+    'Home Assistant refused the access token of Echo. Replace the token (see the setup runbook).',
+    'Home Assistant דחה את אסימון הגישה של Echo. יש להחליף את האסימון (ראו מדריך התקנה).',
+  ],
+  version: ['Version', 'גרסה'],
+  backup_last: ['Last backup', 'גיבוי אחרון'],
+  backup_next: ['Next backup', 'גיבוי הבא'],
+  backup_state: ['Backup state', 'מצב הגיבוי'],
+  unknown: ['Unknown', 'לא ידוע'],
+  loading: ['Loading…', 'טוען…'],
+  retry: ['Try again', 'נסה שוב'],
+  no_devices: ['No devices were found in Home Assistant.', 'לא נמצאו מכשירים ב-Home Assistant.'],
+  unreach_t: ['Home Assistant is not reachable', 'Home Assistant אינו זמין'],
+  unreach_b: [
+    'Devices cannot be read or changed right now. The rest of Echo is not affected.',
+    'כרגע אי אפשר לקרוא או לשנות מכשירים. שאר Echo לא מושפע.',
+  ],
+  load_error: ['Could not load the devices.', 'לא ניתן לטעון את המכשירים.'],
+  other_room: ['Other', 'אחר'],
+  devices_n: ['{0} devices', '{0} מכשירים'],
+  /* whole-home strip */
+  w_weather: ['Weather', 'מזג אוויר'],
+  w_sunset: ['Sunset', 'שקיעה'],
+  w_sunrise: ['Sunrise', 'זריחה'],
+  w_inet: ['Internet', 'אינטרנט'],
+  w_up: ['Up', 'תקין'],
+  w_down: ['Down', 'מנותק'],
+  w_cond_sunny: ['Sunny', 'שמשי'],
+  w_cond_clear: ['Clear', 'בהיר'],
+  w_cond_cloudy: ['Cloudy', 'מעונן'],
+  w_cond_partlycloudy: ['Partly cloudy', 'מעונן חלקית'],
+  w_cond_rainy: ['Rainy', 'גשום'],
+  w_cond_fog: ['Fog', 'ערפל'],
+  w_cond_windy: ['Windy', 'סוער'],
+  /* tiles */
+  s_off: ['Off', 'כבוי'],
+  s_on: ['On', 'דלוק'],
+  s_left: ['On · {0} min left', 'דלוק · עוד {0} דק׳'],
+  s_playing: ['Playing · {0}', 'מנגן · {0}'],
+  s_playing_plain: ['Playing', 'מנגן'],
+  s_paused: ['Paused', 'מושהה'],
+  s_idle: ['Idle', 'במנוחה'],
+  s_unavail: ['Unavailable', 'לא זמין'],
+  s_readonly: ['Read only', 'לקריאה בלבד'],
+  s_pending: ['Working…', 'מבצע…'],
+  s_hvac: ['{0} · {1}°', '{0} · {1}°'],
+  v_docked: ['Docked · {0}%', 'בעגינה · {0}%'],
+  v_cleaning: ['Cleaning · {0}%', 'מנקה · {0}%'],
+  v_returning: ['Returning to dock · {0}%', 'חוזר לעגינה · {0}%'],
+  v_paused: ['Paused · {0}%', 'מושהה · {0}%'],
+  v_idle: ['Idle · {0}%', 'במנוחה · {0}%'],
+  v_error: ['Error', 'שגיאה'],
+  a_toggle: ['Turn {0} on or off', 'הפעלה או כיבוי: {0}'],
+  a_playpause: ['Play or pause {0}', 'ניגון או השהיה: {0}'],
+  a_start: ['Start cleaning: {0}', 'התחלת ניקוי: {0}'],
+  a_pause: ['Pause {0}', 'השהיה: {0}'],
+  a_dock: ['Send {0} to its dock', 'שליחת {0} לעגינה'],
+  a_open: ['Open details of {0}', 'פתיחת פרטים: {0}'],
+  /* sheet */
+  close: ['Close', 'סגירה'],
+  details: ['Details', 'פרטים'],
+  details_n: ['Details ({0})', 'פרטים ({0})'],
+  merged_n: ['Merged from {0} sources', 'אוחד מ-{0} מקורות'],
+  sensors: ['Readings', 'מדידות'],
+  t_on: ['Turn on', 'הדלקה'],
+  t_off: ['Turn off', 'כיבוי'],
+  quick: ['Turn on for', 'הדלקה ל'],
+  min: ['{0} min', '{0} דק׳'],
+  off_at: ['Off at {0}', 'יכבה ב-{0}'],
+  power: ['Power', 'הספק'],
+  current: ['Current', 'זרם'],
+  last_hours: ['Last {0} hours', '{0} השעות האחרונות'],
+  no_history: ['No history yet.', 'אין היסטוריה עדיין.'],
+  np: ['Now playing', 'מתנגן עכשיו'],
+  nothing_playing: ['Nothing is playing', 'שום דבר לא מנגן'],
+  volume: ['Volume', 'עוצמה'],
+  mute: ['Mute', 'השתקה'],
+  unmute: ['Unmute', 'ביטול השתקה'],
+  source: ['Input', 'מקור'],
+  play: ['Play', 'ניגון'],
+  pause: ['Pause', 'השהיה'],
+  next_track: ['Next', 'הבא'],
+  prev_track: ['Previous', 'הקודם'],
+  remote: ['Remote', 'שלט'],
+  c_up: ['Up', 'למעלה'],
+  c_down: ['Down', 'למטה'],
+  c_left: ['Left', 'שמאלה'],
+  c_right: ['Right', 'ימינה'],
+  c_select: ['OK', 'אישור'],
+  c_back: ['Back', 'חזרה'],
+  c_home: ['Home', 'בית'],
+  c_menu: ['Menu', 'תפריט'],
+  c_volume_up: ['Volume up', 'הגברת עוצמה'],
+  c_volume_down: ['Volume down', 'הנמכת עוצמה'],
+  c_mute: ['Mute', 'השתקה'],
+  c_channel_up: ['Channel up', 'ערוץ הבא'],
+  c_channel_down: ['Channel down', 'ערוץ קודם'],
+  mode: ['Mode', 'מצב'],
+  temperature: ['Temperature', 'טמפרטורה'],
+  lower: ['Lower', 'הורדה'],
+  raise: ['Raise', 'הגברה'],
+  hvac_off: ['Off', 'כבוי'],
+  hvac_cool: ['Cool', 'קירור'],
+  hvac_heat: ['Heat', 'חימום'],
+  hvac_auto: ['Auto', 'אוטומטי'],
+  hvac_dry: ['Dry', 'ייבוש'],
+  hvac_fan_only: ['Fan only', 'מאוורר בלבד'],
+  hvac_heat_cool: ['Heat or cool', 'חימום או קירור'],
+  brightness: ['Brightness', 'בהירות'],
+  speed: ['Speed', 'מהירות'],
+  battery: ['Battery', 'סוללה'],
+  v_start: ['Start', 'התחלה'],
+  v_dock: ['Return to dock', 'חזרה לעגינה'],
+  status: ['Status', 'מצב'],
+  tone_low: ['Low', 'נמוך'],
+  /* the Owner's choices */
+  mine_h: ['Your choices', 'ההגדרות שלכם'],
+  rename: ['Name', 'שם'],
+  rename_save: ['Save name', 'שמירת שם'],
+  room_label: ['Room', 'חדר'],
+  room_new: ['New room…', 'חדר חדש…'],
+  room_new_ph: ['Room name', 'שם החדר'],
+  move_save: ['Move', 'העברה'],
+  hide: ['Hide this device', 'הסתרת המכשיר'],
+  merge_h: ['Merge with another device', 'איחוד עם מכשיר אחר'],
+  merge_pick: ['Device to merge in', 'מכשיר לאיחוד'],
+  merge_do: ['Merge', 'איחוד'],
+  unmerge: ['Split the merged device', 'פיצול המכשיר המאוחד'],
+  order_h: ['Order in the room', 'סדר בחדר'],
+  move_up: ['Move earlier', 'הקדמה'],
+  move_down: ['Move later', 'דחייה'],
+  drag_hint: ['Drag a tile to reorder it', 'גררו אריח כדי לשנות סדר'],
+  control_h: ['Control from Echo', 'שליטה מ-Echo'],
+  control_off_note: [
+    'Read only. Turn on control to use this device from Echo.',
+    'לקריאה בלבד. הפעילו שליטה כדי להשתמש במכשיר מ-Echo.',
+  ],
+  control_on_note: ['Echo can switch this device.', 'Echo יכול להפעיל ולכבות את המכשיר.'],
+  control_switch: ['Turn on control', 'הפעלת שליטה'],
+  control_confirm_t: ['Turn on control?', 'להפעיל שליטה?'],
+  control_confirm_b: [
+    'Echo will be able to switch {0} on and off. Check what is plugged into it first.',
+    'Echo יוכל להדליק ולכבות את {0}. כדאי לבדוק קודם מה מחובר אליו.',
+  ],
+  confirm: ['Confirm', 'אישור'],
+  cancel: ['Cancel', 'ביטול'],
+  /* toasts */
+  err_not_allowed: ['Not allowed', 'לא מותר'],
+  err_unreachable: ["Home Assistant isn't reachable", 'Home Assistant אינו זמין'],
+  err_wait: ['Wait a moment', 'המתינו רגע'],
+  err_generic: ['Something went wrong. Try again.', 'משהו השתבש. נסו שוב.'],
+  err_prefs: ['Could not save your choice', 'לא ניתן היה לשמור את הבחירה'],
+  saved: ['Saved', 'נשמר'],
+  /* activity actors */
+  actor_owner: ['Owner', 'בעלים'],
+  actor_ai: ['AI', 'AI'],
+  actor_echo: ['Echo', 'Echo'],
+  actor_automation: ['Automation', 'אוטומציה'],
+  actor_device: ['Device', 'מכשיר'],
+  actor_unknown: ['Unknown', 'לא ידוע'],
+  /* the brief */
+  b_off: ['Everything is off.', 'הכול כבוי.'],
+  b_heater: ['{0} is on, {1} min left.', '{0} דלוק, עוד {1} דקות.'],
+  b_heater_plain: ['{0} is on.', '{0} דלוק.'],
+  b_playing: ['{0} is playing {1}.', '{0} מנגן {1}.'],
+  b_on: ['{0} is on.', '{0} דלוק.'],
+  b_many: ['Several things are on: {0}.', 'כמה דברים דולקים: {0}.'],
+  b_ran: ['{0} ran {1} min today.', '{0} פעל היום {1} דקות.'],
+  /* attention */
+  at_unavail: ['{0} unavailable for {1} min', '{0} לא זמין כבר {1} דק׳'],
+  at_heater: ['{0} on · {1} min left', '{0} דלוק · עוד {1} דק׳'],
+  at_heater_plain: ['{0} is on', '{0} דלוק'],
+  at_cons: ['{0}: {1} {2}%', '{0}: {1} {2}%'],
+  at_inet: ['Internet is down', 'האינטרנט מנותק'],
+  at_vac: ['{0} has an error: {1}', 'ל-{0} יש תקלה: {1}'],
+  at_vac_plain: ['{0} has an error', 'ל-{0} יש תקלה'],
+  at_backup: ['Last backup is {0} h old', 'הגיבוי האחרון בן {0} שעות'],
+} as const satisfies Record<string, readonly [string, string]>;
 
-const he: HomeStrings = {
-  devices: 'מכשירים',
-  activity: 'פעילות ב-24 השעות האחרונות',
-  aiAccess: 'גישת AI',
-  health: 'בריאות המערכת',
-  loading: 'טוען…',
-  noDevices: 'לא הוגדרו מכשירים.',
-  noActivity: 'לא קרה דבר ב-24 השעות האחרונות.',
-  noAiActivity: 'עוזר ה-AI לא עשה דבר ב-24 השעות האחרונות.',
-  unreachableTitle: 'Home Assistant אינו זמין',
-  unreachableBody: 'כרגע אי אפשר לקרוא או לשנות מכשירים. שאר Echo לא מושפע.',
-  retry: 'נסה שוב',
-  loadError: 'לא ניתן לטעון את המכשירים.',
-  unavailable: 'לא זמין',
-  on: 'פועל',
-  off: 'כבוי',
-  turnOn: 'הדלק',
-  turnOff: 'כבה',
-  onForMinutes: (m) => `הדלק ל-${m} דק׳`,
-  autoOffIn: (t) => `יכבה בעוד ${t}`,
-  volume: 'עוצמה',
-  source: 'מקור',
-  mode: 'מצב',
-  temperature: 'טמפרטורה',
-  lower: 'הורד',
-  raise: 'הגבר',
-  readOnly: 'לקריאה בלבד',
-  actionFailed: 'Home Assistant דחה את הפעולה.',
-  actionUnreachable: 'Home Assistant אינו זמין.',
-  actionRejected: 'הפעולה אינה מותרת למכשיר הזה.',
-  actors: {
-    owner: 'בעלים',
-    ai: 'AI',
-    echo: 'Echo',
-    automation: 'אוטומציה',
-    device: 'מכשיר',
-    unknown: 'לא ידוע',
-  },
-  aiNote: 'ניתוק גישת AI דורש מנהל Home Assistant; יש לפעול לפי המדריך. אין כאן מתג.',
-  runbookCut: 'מדריך: ניתוק גישת AI',
-  runbookRotate: 'מדריך: החלפת אסימונים',
-  runbookSetup: 'מדריך התקנה',
-  healthReachable: 'Home Assistant זמין',
-  healthUnreachable: 'Home Assistant אינו זמין',
-  version: 'גרסה',
-  lastBackup: 'גיבוי אחרון',
-  unknown: 'לא ידוע',
-  otherRoom: 'אחר',
-};
+/** A key of the text table */
+export type HomeKey = keyof typeof L;
+
+/** Every key with both texts, for the completeness test */
+export const HOME_TEXTS: Readonly<Record<string, readonly [string, string]>> = L;
 
 /**
- * The texts for the browser language.
+ * Fills {0}, {1} ... of a text.
+ * @param text - Text with placeholders
+ * @param args - Values
+ * @returns The filled text
+ */
+const fill = (text: string, args: (string | number)[]): string =>
+  text.replace(/\{(\d)\}/g, (_m, i: string) => String(args[Number(i)] ?? ''));
+
+/**
+ * A text in a language.
+ * @param lang - Language
+ * @param key - Text key
+ * @param args - Values for {0}, {1} ...
+ * @returns The text
+ */
+export const tr = (lang: HomeLang, key: HomeKey, ...args: (string | number)[]): string =>
+  fill(L[key][lang === 'he' ? 1 : 0], args);
+
+/** Looks a text up in the language bound to it */
+export type Translate = (key: HomeKey, ...args: (string | number)[]) => string;
+
+/**
+ * A translate function for a language.
+ * @param lang - Language
+ * @returns Function with the language bound
+ */
+export const translator =
+  (lang: HomeLang): Translate =>
+  (key, ...args) =>
+    tr(lang, key, ...args);
+
+/**
+ * The browser's language as a Home language.
  * @returns Hebrew when the browser language is Hebrew, English otherwise
  */
-export const getHomeStrings = (): HomeStrings => {
+export const browserLang = (): HomeLang => {
   const lang = typeof navigator !== 'undefined' ? (navigator.language ?? '') : '';
-  return /^(he|iw)\b/i.test(lang) ? he : en;
+  return /^(he|iw)\b/i.test(lang) ? 'he' : 'en';
 };
 
 /**
- * Text direction matching the texts.
- * @returns "rtl" for Hebrew, "ltr" otherwise
+ * Text direction of a language.
+ * @param lang - Language
+ * @returns "rtl" for Hebrew
  */
-export const getHomeDir = (): 'rtl' | 'ltr' => (getHomeStrings() === he ? 'rtl' : 'ltr');
+export const dirOf = (lang: HomeLang): 'rtl' | 'ltr' => (lang === 'he' ? 'rtl' : 'ltr');
+
+/**
+ * Text of a room name: the backend's "Other" is shown in the language.
+ * @param t - Translate
+ * @param room - Room name from the API
+ * @returns Text to show
+ */
+export const roomLabel = (t: Translate, room: string): string =>
+  room === 'Other' || room === '' ? t('other_room') : room;
+
+/** Weather conditions that have a text */
+const CONDITIONS = new Set(['sunny', 'clear', 'cloudy', 'partlycloudy', 'rainy', 'fog', 'windy']);
+
+/**
+ * Text of a weather condition.
+ * @param t - Translate
+ * @param condition - Home Assistant weather state
+ * @returns Translated text, or the state itself when it is not known
+ */
+export const conditionLabel = (t: Translate, condition: string): string => {
+  const flat = condition.replace(/[^a-z]/g, '');
+  return CONDITIONS.has(flat) ? t(`w_cond_${flat}` as HomeKey) : condition;
+};
+
+/** HVAC modes that have a text */
+const HVAC = new Set(['off', 'cool', 'heat', 'auto', 'dry', 'fan_only', 'heat_cool']);
+
+/**
+ * Text of an HVAC mode.
+ * @param t - Translate
+ * @param mode - Mode name
+ * @returns Translated text, or the mode itself when it is not known
+ */
+export const hvacLabel = (t: Translate, mode: string): string =>
+  HVAC.has(mode) ? t(`hvac_${mode}` as HomeKey) : mode;
+
+/**
+ * A list as a sentence part ("A, B and C").
+ * @param lang - Language
+ * @param items - Items
+ * @returns Joined text
+ */
+export const listText = (lang: HomeLang, items: string[]): string => {
+  const ListFormat = (
+    Intl as unknown as {
+      ListFormat?: new (
+        locale: string,
+        options: { style: string; type: string },
+      ) => { format: (list: string[]) => string };
+    }
+  ).ListFormat;
+  return ListFormat
+    ? new ListFormat(lang === 'he' ? 'he' : 'en', { style: 'long', type: 'conjunction' }).format(items)
+    : items.join(', ');
+};
+
+/**
+ * One brief sentence as text.
+ * @param t - Translate
+ * @param lang - Language
+ * @param s - The sentence
+ * @returns Text
+ */
+export const briefText = (t: Translate, lang: HomeLang, s: BriefSentence): string => {
+  switch (s.kind) {
+    case 'allOff':
+      return t('b_off');
+    case 'heaterOn':
+      return s.minutesLeft === null
+        ? t('b_heater_plain', s.device)
+        : t('b_heater', s.device, s.minutesLeft);
+    case 'playing':
+      return t('b_playing', s.device, s.title);
+    case 'deviceOn':
+      return t('b_on', s.device);
+    case 'manyOn':
+      return t('b_many', listText(lang, s.devices));
+    case 'heaterRan':
+      return t('b_ran', s.device, s.minutes);
+  }
+};
+
+/**
+ * One attention item as text.
+ * @param t - Translate
+ * @param a - The item
+ * @returns Text
+ */
+export const attentionText = (t: Translate, a: AttentionItem): string => {
+  switch (a.kind) {
+    case 'unavailable':
+      return t('at_unavail', a.device, a.minutes);
+    case 'heater':
+      return a.minutesLeft === null
+        ? t('at_heater_plain', a.device)
+        : t('at_heater', a.device, a.minutesLeft);
+    case 'consumable':
+      return t('at_cons', a.device, a.item, a.percent);
+    case 'internet':
+      return t('at_inet');
+    case 'vacuum':
+      return a.error ? t('at_vac', a.device, a.error) : t('at_vac_plain', a.device);
+    case 'backup':
+      return t('at_backup', a.hours ?? 0);
+  }
+};
 
 /** Runbook: cutting AI access and rotating tokens (story 23.6, AD-57) */
 export const RUNBOOK_AI_URL =

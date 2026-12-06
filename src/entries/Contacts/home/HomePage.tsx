@@ -1,250 +1,614 @@
 /**
- * @fileoverview The Home area: devices by room, activity, AI access and health (story 23.14)
+ * @fileoverview The Home tab (route /home, story 23.18): whole-home strip, Home brief,
+ * Needs attention, rooms as tile grids, the device sheet, Activity, AI access and Health.
+ * The Ask Home bar (23.19) and the shortcuts and suggestions (23.21) have their places but
+ * stay hidden. Admin only: the rail shows the tab only when /api/auth/status says so.
  * @module Contacts/home/HomePage
  */
 
-import React, { useMemo } from 'react';
-import {
-  Alert,
-  Box,
-  Button,
-  Chip,
-  CircularProgress,
-  Link,
-  Paper,
-  Stack,
-  Typography,
-} from '@mui/material';
-import { tokens } from '../theme/contactsTheme';
-import { fs } from '../settings/uiSettings';
-import DeviceCard from './DeviceCard';
-import { useHome } from './useHome';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Box, GlobalStyles } from '@mui/material';
 import {
   RUNBOOK_AI_URL,
   RUNBOOK_SETUP_URL,
-  getHomeDir,
-  getHomeStrings,
-  type HomeStrings,
+  attentionText,
+  briefText,
+  conditionLabel,
+  roomLabel,
+  type HomeLang,
+  type Translate,
 } from './strings';
-import type { HomeActivityEntry } from './types';
+import DeviceSheet from './DeviceSheet';
+import { homeAttention, homeBrief } from './brief';
+import { HOME_CSS } from './homeStyles';
+import { Icon } from './parts';
+import { reorderInRoom, restoreDevice } from './prefsOps';
+import Tile from './Tile';
+import type {
+  HomeActionBody,
+  HomeActivityEntry,
+  HomeDevice,
+  HomeEntity,
+  HomeStateV2,
+} from './types';
+import { useHomeData, type FailureKind } from './useHomeData';
+import { useFinePointer, useHomeUi, useNow } from './useHomeUi';
+
+/** How long a toast stays */
+const TOAST_MS = 3500;
 
 /**
- * Local date and time for a timestamp.
+ * Local time for a timestamp.
  * @param iso - ISO 8601 text
- * @param fallback - Text when it is missing or invalid
- * @returns Display text
+ * @param lang - Language
+ * @returns Time (and date when not today), or an empty string when invalid
  */
-const when = (iso: string | null | undefined, fallback: string): string => {
+const clock = (iso: string | null | undefined, lang: HomeLang): string => {
   if (!iso) {
-    return fallback;
+    return '';
   }
   const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? fallback : d.toLocaleString();
+  if (Number.isNaN(d.getTime())) {
+    return '';
+  }
+  const locale = lang === 'he' ? 'he-IL' : 'en-GB';
+  const sameDay = d.toDateString() === new Date().toDateString();
+  return sameDay
+    ? d.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })
+    : d.toLocaleString(locale, {
+        day: 'numeric',
+        month: 'short',
+        hour: '2-digit',
+        minute: '2-digit',
+      });
 };
 
-/** Section heading plus a paper body */
-const Section: React.FC<{ title: string; children: React.ReactNode }> = ({ title, children }) => (
-  <Box component="section" aria-label={title} sx={{ mb: 3 }}>
-    <Typography component="h2" sx={{ fontWeight: 700, fontSize: fs(18), mb: 1 }}>
-      {title}
-    </Typography>
-    {children}
-  </Box>
-);
+/** The toast text of a failure */
+const FAILURE_KEY = {
+  not_allowed: 'err_not_allowed',
+  unreachable: 'err_unreachable',
+  wait: 'err_wait',
+  generic: 'err_generic',
+  prefs: 'err_prefs',
+} as const satisfies Record<FailureKind, string>;
+
+/** The red dot of a failing status */
+const BAD_DOT = { background: 'var(--warn)', boxShadow: '0 0 0 3px var(--warn-t)' } as const;
+
+/**
+ * The whole-home strip: weather, sunset and the internet.
+ * @param props.home - What belongs to no device
+ * @param props.t - Translate
+ * @param props.lang - Language
+ * @returns The pills
+ */
+const Strip: React.FC<{ home: HomeStateV2['home']; t: Translate; lang: HomeLang }> = ({
+  home,
+  t,
+  lang,
+}) => {
+  const { weather, sun, internet } = home;
+  const sunUp = sun?.state === 'above_horizon';
+  const sunTime = clock(sunUp ? sun?.nextSetting : sun?.nextRising, lang);
+  return (
+    <section className="strip" aria-label={t('whole_aria')}>
+      {weather && (
+        <div className="pill">
+          {t('w_weather')}
+          <b>
+            <Icon name="cloud" className="sm" />
+            {weather.temperature != null ? `${Math.round(weather.temperature)}°` : '–'}
+          </b>
+          <span dir="auto">{conditionLabel(t, weather.condition)}</span>
+        </div>
+      )}
+      {sunTime && (
+        <div className="pill">
+          {sunUp ? t('w_sunset') : t('w_sunrise')}
+          <b>
+            <Icon name="sunset" className="sm" />
+            {sunTime}
+          </b>
+        </div>
+      )}
+      {internet && (
+        <div className="pill">
+          {t('w_inet')}
+          <b>
+            <span className="dot" style={internet.online === false ? BAD_DOT : undefined} />
+            {internet.online === false ? t('w_down') : internet.online ? t('w_up') : t('unknown')}
+          </b>
+        </div>
+      )}
+    </section>
+  );
+};
 
 /** An external link that cannot reach back into Echo */
 const External: React.FC<{ href: string; children: React.ReactNode }> = ({ href, children }) => (
-  <Link href={href} target="_blank" rel="noopener noreferrer" underline="hover">
+  <a className="linkbtn" href={href} target="_blank" rel="noopener noreferrer">
     {children}
-  </Link>
+  </a>
 );
 
-/** One row of the activity list; the AI actor is visually distinct */
-const ActivityRow: React.FC<{ entry: HomeActivityEntry; texts: HomeStrings }> = ({
+/** Text keys of the actors of the v1 feed */
+const ACTORS = {
+  owner: 'actor_owner',
+  ai: 'actor_ai',
+  echo: 'actor_echo',
+  automation: 'actor_automation',
+  device: 'actor_device',
+  unknown: 'actor_unknown',
+} as const;
+
+/**
+ * One row of the activity list; the AI actor is visually distinct.
+ * @param props.entry - A v1 logbook entry
+ * @param props.t - Translate
+ * @param props.lang - Language
+ * @returns The row
+ */
+const ActivityRow: React.FC<{ entry: HomeActivityEntry; t: Translate; lang: HomeLang }> = ({
   entry,
-  texts,
+  t,
+  lang,
 }) => {
-  const ai = entry.actor.kind === 'ai';
+  const kind = entry.actor.kind;
   return (
-    <Box
-      component="li"
-      data-actor={entry.actor.kind}
-      sx={{
-        display: 'flex',
-        flexWrap: 'wrap',
-        alignItems: 'center',
-        gap: 1,
-        py: 0.75,
-        px: 1,
-        listStyle: 'none',
-        borderBottom: `1px solid ${tokens.border}`,
-        borderInlineStart: ai ? `3px solid ${tokens.attention}` : '3px solid transparent',
-        bgcolor: ai ? 'rgba(232,162,58,0.08)' : 'transparent',
-      }}
-    >
-      <Typography sx={{ color: tokens.textSecondary, fontSize: fs(13), minWidth: 140 }}>
-        {when(entry.when, '')}
-      </Typography>
-      <Typography dir="auto" sx={{ fontWeight: 600, fontSize: fs(14) }}>
-        {entry.label}
-      </Typography>
-      <Typography dir="auto" sx={{ fontSize: fs(14) }}>
-        {entry.message}
-      </Typography>
-      <Chip
-        size="small"
-        color={ai ? 'warning' : 'default'}
-        variant={ai ? 'filled' : 'outlined'}
-        label={texts.actors[entry.actor.kind] ?? entry.actor.kind}
-        title={entry.actor.name}
-        sx={{ marginInlineStart: 'auto' }}
-      />
-    </Box>
+    <li data-actor={kind}>
+      <div className={`av ${kind === 'ai' ? 'ai' : kind === 'automation' ? 'rule' : kind === 'device' ? 'dev' : ''}`}>
+        <Icon name={kind === 'ai' ? 'spark' : kind === 'automation' ? 'shield' : kind === 'device' ? 'chip' : 'user'} />
+      </div>
+      <div>
+        <div className="who">
+          <span>{t(ACTORS[kind] ?? 'actor_unknown')}</span>
+          <time dateTime={entry.when}>{clock(entry.when, lang)}</time>
+        </div>
+        <p dir="auto">
+          <b>{entry.label}</b> {entry.message}
+        </p>
+      </div>
+    </li>
   );
 };
 
 /**
- * The Home page (route /home). Polling lives in useHome and stops when the page is
- * hidden or left.
+ * The Home page.
  * @returns Page element
  */
 const HomePage: React.FC = () => {
-  const texts = useMemo(getHomeStrings, []);
-  const dir = useMemo(getHomeDir, []);
-  const home = useHome();
+  const ui = useHomeUi();
+  const { t, lang, dir, theme } = ui;
+  const data = useHomeData();
+  const fine = useFinePointer();
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [opener, setOpener] = useState<HTMLElement | null>(null);
+  const [showHidden, setShowHidden] = useState(false);
+  const [drag, setDrag] = useState<{ id: string | null; over: string | null }>({
+    id: null,
+    over: null,
+  });
+  const [toast, setToast] = useState<string | null>(null);
+
+  const devices = useMemo(() => data.state?.devices ?? [], [data.state]);
+  const byId = useMemo(() => new Map(devices.map((d) => [d.id, d])), [devices]);
+  const nowMs = useNow(devices.some((d) => !!d.autoOff));
 
   const rooms = useMemo(() => {
-    const byRoom = new Map<string, typeof home.devices>();
-    for (const v of home.devices) {
-      const room = v.device.room || texts.otherRoom;
-      byRoom.set(room, [...(byRoom.get(room) ?? []), v]);
+    const s = data.state;
+    if (!s) {
+      return [] as { name: string; devices: HomeDevice[] }[];
     }
-    return [...byRoom.entries()];
-  }, [home.devices, texts.otherRoom]);
+    const placed = new Set<string>();
+    const list = s.rooms
+      .map((r) => ({
+        name: r.name,
+        devices: r.deviceIds.flatMap((id) => {
+          const d = byId.get(id);
+          if (d) {
+            placed.add(id);
+          }
+          return d ? [d] : [];
+        }),
+      }))
+      .filter((r) => r.devices.length > 0);
+    const rest = s.devices.filter((d) => !placed.has(d.id));
+    return rest.length > 0 ? [...list, { name: 'Other', devices: rest }] : list;
+  }, [data.state, byId]);
 
+  // The clock is read when the state or the feed changes, which is when the sentences can change
+  const facts = useMemo(
+    () => (data.state ? { state: data.state, activity: data.activity, now: new Date() } : null),
+    [data.state, data.activity],
+  );
+  const brief = useMemo(() => (facts ? homeBrief(facts) : []), [facts]);
+  const attention = useMemo(() => (facts ? homeAttention(facts) : []), [facts]);
   const aiEntries = useMemo(
-    () => home.activity.filter((e) => e.actor.kind === 'ai'),
-    [home.activity],
+    () => data.activity.filter((e) => e.actor.kind === 'ai'),
+    [data.activity],
   );
 
+  // Toasts: plain words, one at a time
+  const lastSeq = useRef(0);
+  useEffect(() => {
+    if (!data.failure || data.failure.seq === lastSeq.current) {
+      return undefined;
+    }
+    lastSeq.current = data.failure.seq;
+    setToast(t(FAILURE_KEY[data.failure.kind]));
+    const id = setTimeout(() => setToast(null), TOAST_MS);
+    return () => clearTimeout(id);
+  }, [data.failure, t]);
+
+  // A device that went away (hidden, merged) closes its sheet
+  useEffect(() => {
+    if (openId && data.state && !byId.has(openId)) {
+      setOpenId(null);
+    }
+  }, [openId, data.state, byId]);
+
+  const act = data.act;
+  const onAct = useCallback(
+    (device: HomeDevice, entity: HomeEntity, action: string, body?: HomeActionBody) => {
+      void act(device, entity.entityId, action, body);
+    },
+    [act],
+  );
+  const onOpen = useCallback((d: HomeDevice, el: HTMLElement) => {
+    setOpener(el);
+    setOpenId(d.id);
+  }, []);
+  const closeSheet = useCallback(() => setOpenId(null), []);
+
+  const open = openId ? byId.get(openId) : undefined;
+  const openRoom = open ? rooms.find((r) => r.devices.some((d) => d.id === open.id)) : undefined;
+
+  const dropOn = (room: { devices: HomeDevice[] }, targetId: string): void => {
+    const dragged = drag.id;
+    setDrag({ id: null, over: null });
+    if (!dragged || dragged === targetId) {
+      return;
+    }
+    const to = room.devices.findIndex((d) => d.id === targetId);
+    if (to >= 0 && room.devices.some((d) => d.id === dragged)) {
+      void data.savePrefs((doc) => reorderInRoom(doc, room.devices, dragged, to));
+    }
+  };
+
+  const toggleHidden = (): void => {
+    const next = !showHidden;
+    setShowHidden(next);
+    if (next) {
+      void data.loadHidden();
+    }
+  };
+
+  const refused = data.health?.homeAssistantAuth === 'refused';
+  const lastBackup = data.health?.lastBackupAt ?? data.state?.home.backup?.lastSuccessfulAt ?? null;
+  const backup = data.state?.home.backup;
+
   return (
-    <Box dir={dir} sx={{ flex: 1, minHeight: 0, overflow: 'auto', p: { xs: 1.5, sm: 3 } }}>
-      <Section title={texts.devices}>
-        {home.problem === 'unreachable' ? (
-          <Alert
-            severity="warning"
-            action={
-              <Button color="inherit" size="small" onClick={home.reload}>
-                {texts.retry}
-              </Button>
-            }
-          >
-            <Typography sx={{ fontWeight: 600 }}>{texts.unreachableTitle}</Typography>
-            {texts.unreachableBody}
-          </Alert>
-        ) : home.problem === 'error' ? (
-          <Alert
-            severity="error"
-            action={
-              <Button color="inherit" size="small" onClick={home.reload}>
-                {texts.retry}
-              </Button>
-            }
-          >
-            {texts.loadError}
-          </Alert>
-        ) : home.loading ? (
-          <CircularProgress size={24} aria-label={texts.loading} />
-        ) : rooms.length === 0 ? (
-          <Typography sx={{ color: tokens.textSecondary }}>{texts.noDevices}</Typography>
-        ) : (
-          rooms.map(([room, list]) => (
-            <Box key={room} sx={{ mb: 2 }}>
-              <Typography
-                component="h3"
-                dir="auto"
-                sx={{ fontWeight: 600, color: tokens.textSecondary, fontSize: fs(14), mb: 0.75 }}
-              >
-                {room}
-              </Typography>
-              <Stack direction="row" flexWrap="wrap" gap={1.5}>
-                {list.map((v) => (
-                  <DeviceCard
-                    key={v.device.id}
-                    view={v}
-                    texts={texts}
-                    busy={home.pending.has(v.device.id)}
-                    errorStatus={home.actionErrors[v.device.id]}
-                    onAction={home.act}
-                  />
-                ))}
-              </Stack>
-            </Box>
-          ))
-        )}
-      </Section>
+    <Box
+      className="home-root"
+      data-theme={theme}
+      dir={dir}
+      lang={lang}
+      sx={{ flex: 1, minHeight: 0, overflow: 'auto' }}
+    >
+      <GlobalStyles styles={HOME_CSS} />
+      <div className="wrap">
+        <header className="top">
+          <div className="brand">
+            <div className="orb" aria-hidden="true">
+              <Icon name="home" />
+            </div>
+            <div>
+              <h1>{t('home')}</h1>
+              <div className="date">
+                {new Date().toLocaleDateString(lang === 'he' ? 'he-IL' : 'en-GB', {
+                  weekday: 'long',
+                  day: 'numeric',
+                  month: 'long',
+                })}
+              </div>
+            </div>
+          </div>
+          <div className="tools">
+            <span className={`livedot${data.mode === 'live' ? ' live' : ''}`} role="status">
+              <i aria-hidden="true" />
+              {data.mode === 'live' ? t('live_on') : data.mode === 'polling' ? t('live_poll') : ''}
+            </span>
+            <button
+              type="button"
+              className={`ibtn${showHidden ? ' sel' : ''}`}
+              aria-pressed={showHidden}
+              onClick={toggleHidden}
+            >
+              {t('show_hidden')}
+            </button>
+            <button type="button" className="ibtn" aria-label={t('lang_aria')} onClick={ui.toggleLang}>
+              <Icon name="globe" />
+              {lang === 'he' ? 'EN' : 'עב'}
+            </button>
+            <button type="button" className="ibtn" aria-label={t('theme_aria')} onClick={ui.toggleTheme}>
+              <Icon name={theme === 'dark' ? 'sun' : 'moon'} />
+            </button>
+          </div>
+        </header>
 
-      <Section title={texts.activity}>
-        <Paper variant="outlined" sx={{ bgcolor: tokens.surface }}>
-          {home.activity.length === 0 ? (
-            <Typography sx={{ p: 1.5, color: tokens.textSecondary }}>{texts.noActivity}</Typography>
-          ) : (
-            <Box component="ul" aria-label={texts.activity} sx={{ m: 0, p: 0 }}>
-              {home.activity.map((e, i) => (
-                <ActivityRow key={`${e.when}-${e.deviceId}-${i}`} entry={e} texts={texts} />
-              ))}
-            </Box>
-          )}
-        </Paper>
-      </Section>
+        {/* Ask Home (23.19): its place in the layout, hidden until that story */}
+        <div className="ask-slot" data-testid="ask-home-slot" hidden />
 
-      <Section title={texts.aiAccess}>
-        <Paper variant="outlined" sx={{ bgcolor: tokens.surface }}>
-          {aiEntries.length === 0 ? (
-            <Typography sx={{ p: 1.5, color: tokens.textSecondary }}>
-              {texts.noAiActivity}
-            </Typography>
-          ) : (
-            <Box component="ul" aria-label={texts.aiAccess} sx={{ m: 0, p: 0 }}>
-              {aiEntries.map((e, i) => (
-                <ActivityRow key={`ai-${e.when}-${e.deviceId}-${i}`} entry={e} texts={texts} />
-              ))}
-            </Box>
+        <main>
+          {data.problem === 'unreachable' && (
+            <div className="alert" role="alert">
+              <div>
+                <b>{t('unreach_t')}</b>
+                {t('unreach_b')}
+              </div>
+              <button type="button" className="btn" onClick={data.reload}>
+                {t('retry')}
+              </button>
+            </div>
           )}
-          <Box sx={{ p: 1.5 }}>
-            <Typography sx={{ color: tokens.textSecondary, fontSize: fs(13), mb: 1 }}>
-              {texts.aiNote}
-            </Typography>
-            <Stack direction="row" gap={2} flexWrap="wrap">
-              <External href={RUNBOOK_AI_URL}>{texts.runbookCut}</External>
-              <External href={RUNBOOK_AI_URL}>{texts.runbookRotate}</External>
-            </Stack>
-          </Box>
-        </Paper>
-      </Section>
+          {data.problem === 'error' && (
+            <div className="alert" role="alert">
+              <div>{t('load_error')}</div>
+              <button type="button" className="btn" onClick={data.reload}>
+                {t('retry')}
+              </button>
+            </div>
+          )}
 
-      <Section title={texts.health}>
-        <Paper variant="outlined" sx={{ p: 1.5, bgcolor: tokens.surface }}>
-          {home.health === null ? (
-            <Typography sx={{ color: tokens.textSecondary }}>{texts.loading}</Typography>
+          {data.loading ? (
+            <p role="status">{t('loading')}</p>
           ) : (
-            <Stack gap={0.5}>
-              <Typography>
-                {home.health.reachable ? texts.healthReachable : texts.healthUnreachable}
-              </Typography>
-              <Typography sx={{ color: tokens.textSecondary }}>
-                {texts.version}: {home.health.version || texts.unknown}
-              </Typography>
-              <Typography sx={{ color: tokens.textSecondary }}>
-                {texts.lastBackup}: {when(home.health.lastBackupAt, texts.unknown)}
-              </Typography>
-            </Stack>
+            data.state && (
+              <>
+                {brief.length > 0 && (
+                  <section className="brief" aria-labelledby="briefH">
+                    <div className="eye">
+                      <Icon name="spark" className="sm" />
+                      <span id="briefH">{t('brief_h')}</span>
+                    </div>
+                    <p dir="auto" data-testid="brief">
+                      {brief.map((s) => briefText(t, lang, s)).join(' ')}
+                    </p>
+                    <div className="meta">{t('brief_meta')}</div>
+                  </section>
+                )}
+
+                <Strip home={data.state.home} t={t} lang={lang} />
+
+                <section aria-labelledby="attnH">
+                  <div className="sec-h">
+                    <h2 id="attnH">{t('attn_h')}</h2>
+                  </div>
+                  <ul className="attn" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
+                    {attention.length === 0 ? (
+                      <li className="achip ok">
+                        <Icon name="check" className="sm" />
+                        {t('attn_ok')}
+                      </li>
+                    ) : (
+                      attention.map((a) => (
+                        <li
+                          key={a.id}
+                          className={`achip ${a.kind === 'heater' ? 'heat' : a.kind === 'internet' || a.kind === 'vacuum' ? 'off' : 'warn'}`}
+                          data-kind={a.kind}
+                        >
+                          <Icon
+                            name={a.kind === 'heater' ? 'drop' : a.kind === 'internet' ? 'wifi' : a.kind === 'vacuum' ? 'vac' : 'alert'}
+                            className="sm"
+                          />
+                          {attentionText(t, a)}
+                        </li>
+                      ))
+                    )}
+                  </ul>
+                </section>
+
+                {/* Shortcuts and suggestions (23.21): their place, empty until that story */}
+                <section className="ask-slot" data-testid="shortcuts-slot" hidden />
+
+                <section aria-labelledby="roomsH">
+                  <div className="sec-h">
+                    <h2 id="roomsH">{t('rooms_h')}</h2>
+                    {fine && <span className="sc-note">{t('drag_hint')}</span>}
+                  </div>
+                  {rooms.length === 0 ? (
+                    <p>{t('no_devices')}</p>
+                  ) : (
+                    <div className="rooms">
+                      {rooms.map((room) => (
+                        <section key={room.name} className="room" aria-labelledby={`room-${room.name}`}>
+                          <div className="room-h">
+                            <b id={`room-${room.name}`} dir="auto">
+                              {roomLabel(t, room.name)}
+                            </b>
+                            <span>{t('devices_n', room.devices.length)}</span>
+                          </div>
+                          <div className="tiles">
+                            {room.devices.map((d) => (
+                              <Tile
+                                key={d.id}
+                                device={d}
+                                nowMs={nowMs}
+                                t={t}
+                                busy={d.entities.some((e) => data.pending.has(e.entityId))}
+                                onOpen={onOpen}
+                                onQuick={onAct}
+                                drag={
+                                  fine
+                                    ? {
+                                        onDragStart: () => setDrag({ id: d.id, over: null }),
+                                        onDragEnd: () => setDrag({ id: null, over: null }),
+                                        onDrop: () => dropOn(room, d.id),
+                                        over: false,
+                                        dragging: drag.id === d.id,
+                                      }
+                                    : undefined
+                                }
+                              />
+                            ))}
+                          </div>
+                        </section>
+                      ))}
+                    </div>
+                  )}
+                </section>
+
+                {showHidden && (
+                  <section aria-labelledby="hiddenH">
+                    <div className="sec-h">
+                      <h2 id="hiddenH">{t('hidden_h')}</h2>
+                    </div>
+                    <div className="card">
+                      {data.hidden === null ? (
+                        <p role="status">{t('loading')}</p>
+                      ) : data.hidden.length === 0 ? (
+                        <p>{t('hidden_none')}</p>
+                      ) : (
+                        <ul className="tl">
+                          {data.hidden.map((d) => (
+                            <li key={d.id}>
+                              <div className="av dev">
+                                <Icon name="chip" />
+                              </div>
+                              <div
+                                style={{
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'space-between',
+                                  gap: 8,
+                                }}
+                              >
+                                <span dir="auto">
+                                  <b>{d.name}</b> · {roomLabel(t, d.room)}
+                                </span>
+                                <button
+                                  type="button"
+                                  className="btn"
+                                  onClick={() => void data.savePrefs((doc) => restoreDevice(doc, d))}
+                                >
+                                  {t('restore')}
+                                </button>
+                              </div>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  </section>
+                )}
+              </>
+            )
           )}
-          <Box sx={{ mt: 1 }}>
-            <External href={RUNBOOK_SETUP_URL}>{texts.runbookSetup}</External>
-          </Box>
-        </Paper>
-      </Section>
+
+          <div className="two">
+            <section aria-labelledby="actH">
+              <div className="sec-h">
+                <h2 id="actH">{t('act_h')}</h2>
+              </div>
+              <div className="card">
+                {data.activity.length === 0 ? (
+                  <p style={{ margin: 0 }}>{t('act_none')}</p>
+                ) : (
+                  <ol className="tl" aria-labelledby="actH">
+                    {data.activity.map((e, i) => (
+                      <ActivityRow key={`${e.when}-${e.deviceId}-${i}`} entry={e} t={t} lang={lang} />
+                    ))}
+                  </ol>
+                )}
+              </div>
+            </section>
+            <section aria-labelledby="aiH">
+              <div className="sec-h">
+                <h2 id="aiH">{t('ai_h')}</h2>
+              </div>
+              <div className="card access">
+                {aiEntries.length === 0 ? (
+                  <p style={{ margin: 0 }}>{t('ai_none')}</p>
+                ) : (
+                  <ol className="tl" aria-labelledby="aiH">
+                    {aiEntries.map((e, i) => (
+                      <ActivityRow key={`ai-${e.when}-${e.deviceId}-${i}`} entry={e} t={t} lang={lang} />
+                    ))}
+                  </ol>
+                )}
+                <p style={{ margin: 0, color: 'var(--muted)', fontSize: 14 }}>{t('ai_note')}</p>
+                <External href={RUNBOOK_AI_URL}>{t('rb_cut')}</External>
+                <External href={RUNBOOK_AI_URL}>{t('rb_rotate')}</External>
+              </div>
+            </section>
+          </div>
+
+          <section aria-labelledby="healthH">
+            <div className="sec-h">
+              <h2 id="healthH">{t('health_h')}</h2>
+            </div>
+            <div className="card">
+              {data.health === null ? (
+                <p role="status" style={{ margin: 0 }}>
+                  {t('loading')}
+                </p>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <span style={{ display: 'inline-flex', gap: 8, alignItems: 'center' }}>
+                    <span className="dot" style={data.health.reachable ? undefined : BAD_DOT} />
+                    {data.health.reachable ? t('h_ok') : t('h_down')}
+                  </span>
+                  {refused && (
+                    <div className="alert" role="alert">
+                      {t('h_refused')}
+                    </div>
+                  )}
+                  <span style={{ color: 'var(--muted)' }}>
+                    {t('version')}: {data.health.version || t('unknown')}
+                  </span>
+                  <span style={{ color: 'var(--muted)' }}>
+                    {t('backup_last')}: {clock(lastBackup, lang) || t('unknown')}
+                  </span>
+                  {backup?.nextScheduledAt && (
+                    <span style={{ color: 'var(--muted)' }}>
+                      {t('backup_next')}: {clock(backup.nextScheduledAt, lang)}
+                    </span>
+                  )}
+                  {backup?.state && (
+                    <span style={{ color: 'var(--muted)' }}>
+                      {t('backup_state')}: <span dir="auto">{backup.state}</span>
+                    </span>
+                  )}
+                </div>
+              )}
+              <p style={{ margin: '8px 0 0' }}>
+                <External href={RUNBOOK_SETUP_URL}>{t('rb_setup')}</External>
+              </p>
+            </div>
+          </section>
+        </main>
+      </div>
+
+      {open && data.state && (
+        <DeviceSheet
+          key={open.id}
+          device={open}
+          devices={devices}
+          rooms={rooms.map((r) => r.name)}
+          roomDevices={openRoom?.devices ?? [open]}
+          nowMs={nowMs}
+          t={t}
+          pending={data.pending}
+          opener={opener}
+          onAct={onAct}
+          onPrefs={data.savePrefs}
+          onClose={closeSheet}
+        />
+      )}
+
+      <div className="toast" role="status" aria-live="polite">
+        {toast && <div>{toast}</div>}
+      </div>
     </Box>
   );
 };

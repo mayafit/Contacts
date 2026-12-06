@@ -12,9 +12,14 @@ import { useCallback, useEffect, useRef } from 'react';
  * the previous one is still running.
  * @param load - Loader; rejections are the loader's own business
  * @param intervalMs - Milliseconds between calls
+ * @param enabled - False pauses everything (the live stream is carrying the updates)
  * @returns A function that loads again now (e.g. for a retry button)
  */
-export const usePolling = (load: () => Promise<void>, intervalMs: number): (() => void) => {
+export const usePolling = (
+  load: () => Promise<void>,
+  intervalMs: number,
+  enabled = true,
+): (() => void) => {
   const loadRef = useRef(load);
   loadRef.current = load;
   const running = useRef(false);
@@ -43,14 +48,14 @@ export const usePolling = (load: () => Promise<void>, intervalMs: number): (() =
       timer = setInterval(run, intervalMs);
     };
     const onVisibility = (): void => {
-      if (document.visibilityState === 'hidden') {
+      if (!enabled || document.visibilityState === 'hidden') {
         stop();
       } else {
         start();
       }
     };
 
-    if (document.visibilityState !== 'hidden') {
+    if (enabled && document.visibilityState !== 'hidden') {
       start();
     }
     document.addEventListener('visibilitychange', onVisibility);
@@ -58,7 +63,7 @@ export const usePolling = (load: () => Promise<void>, intervalMs: number): (() =
       document.removeEventListener('visibilitychange', onVisibility);
       stop();
     };
-  }, [intervalMs, run]);
+  }, [enabled, intervalMs, run]);
 
   return run;
 };
