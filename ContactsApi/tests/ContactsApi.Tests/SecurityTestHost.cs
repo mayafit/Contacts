@@ -83,6 +83,10 @@ public sealed class SecurityTestHost : IAsyncDisposable
             IsDevelopment = development
         });
         services.AddHomeModule(builder.Configuration);
+        // The real Home choices store needs the Atlas settings service, which this host does not have; Development
+        // validates scoped services at build, so a default in-memory store keeps every host buildable (a test may replace it)
+        Microsoft.Extensions.DependencyInjection.Extensions.ServiceCollectionDescriptorExtensions.RemoveAll<ContactsApi.Infrastructure.Home.IHomePrefsStore>(services);
+        services.AddSingleton<ContactsApi.Infrastructure.Home.IHomePrefsStore>(new FakePrefsStore());
         extraServices?.Invoke(services);
         services.AddControllers().AddApplicationPart(typeof(AuthController).Assembly);
 
@@ -125,6 +129,21 @@ public sealed class SecurityTestHost : IAsyncDisposable
         }
 
         var response = await Client.SendAsync(request);
+        Cookies.Take(response);
+        return response;
+    }
+
+    /// <summary>A GET whose body is a stream that stays open (server-sent events): returns once the headers arrive</summary>
+    public async Task<HttpResponseMessage> OpenStreamAsync(string url, CancellationToken ct = default)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        var cookie = Cookies.Header();
+        if (cookie.Length > 0)
+        {
+            request.Headers.Add("Cookie", cookie);
+        }
+
+        var response = await Client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
         Cookies.Take(response);
         return response;
     }

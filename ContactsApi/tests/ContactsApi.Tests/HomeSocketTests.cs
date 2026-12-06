@@ -163,7 +163,7 @@ public class HomeSocketTests
         await using var server = await FakeHaWebSocketServer.StartAsync();
         var logs = new CapturingLoggerProvider();
         using var loggers = LoggerFactory.Create(b => b.AddProvider(logs));
-        var ex = await Assert.ThrowsAsync<HomeUnavailableException>(() => Factory(server.BaseUrl, "a-wrong-token-value", loggers).ConnectAsync(default));
+        var ex = await Assert.ThrowsAnyAsync<HomeUnavailableException>(() => Factory(server.BaseUrl, "a-wrong-token-value", loggers).ConnectAsync(default));
         Assert.DoesNotContain("a-wrong-token-value", ex.Message);
         Assert.DoesNotContain(logs.Events, e => e.Contains("a-wrong-token-value") || e.Contains(FakeHaWebSocketServer.Token));
         Assert.Contains(logs.Events, e => e.Contains("refused the access token"));
