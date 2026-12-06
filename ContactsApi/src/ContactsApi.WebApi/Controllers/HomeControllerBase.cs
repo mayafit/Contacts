@@ -51,6 +51,11 @@ public abstract class HomeControllerBase : ControllerBase
         {
             return Fail(StatusCodes.Status400BadRequest, "INVALID_INPUT", ex.Message);
         }
+        catch (BadHttpRequestException)
+        {
+            // Kestrel refuses a body over [RequestSizeLimit] (when Content-Length says so) with this, not with our own check
+            return Fail(StatusCodes.Status400BadRequest, "INVALID_INPUT", "The request body is too large or malformed.");
+        }
         catch (HomeNotFoundException)
         {
             return Fail(StatusCodes.Status404NotFound, "NOT_FOUND", "Not found.");

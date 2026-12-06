@@ -38,7 +38,12 @@ public record HomeActivityEntry(DateTimeOffset When, string DeviceId, string Lab
 public record HomeActivityResponse(IReadOnlyList<HomeActivityEntry> Entries);
 
 /// <summary>Whether Home Assistant answers, its version and the last backup (null when unknown)</summary>
-public record HomeHealthResponse(bool Reachable, string? Version, DateTimeOffset? LastBackupAt, DateTimeOffset CheckedAt);
+/// <param name="Reachable">Whether the REST API answered</param>
+/// <param name="Version">Home Assistant's version</param>
+/// <param name="LastBackupAt">Always null today</param>
+/// <param name="CheckedAt">When this was read</param>
+/// <param name="HomeAssistantAuth"><c>refused</c> when Home Assistant refuses Echo's access token over the WebSocket (rotate Home__AccessToken); null otherwise</param>
+public record HomeHealthResponse(bool Reachable, string? Version, DateTimeOffset? LastBackupAt, DateTimeOffset CheckedAt, string? HomeAssistantAuth = null);
 
 /// <summary>The optional body of an action; each action reads only its own field</summary>
 public class HomeActionRequest

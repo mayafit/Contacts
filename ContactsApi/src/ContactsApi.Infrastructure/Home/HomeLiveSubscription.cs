@@ -35,11 +35,13 @@ public sealed class HomeLiveSubscription : IDisposable
 
     /// <summary>Creates the subscription (the feed does; tests may too)</summary>
     /// <param name="owner">The signed-in admin; only what this owner may see is delivered</param>
+    /// <param name="sessionKey">The session's ticket key (the per-session limit counts by it)</param>
     /// <param name="capacity">How many events may wait before the queue is reset</param>
     /// <param name="onDispose">Called once on dispose, to unregister</param>
-    public HomeLiveSubscription(string owner, int capacity, Action<HomeLiveSubscription> onDispose)
+    public HomeLiveSubscription(string owner, string sessionKey, int capacity, Action<HomeLiveSubscription> onDispose)
     {
         Owner = owner;
+        SessionKey = sessionKey;
         _onDispose = onDispose;
         _channel = Channel.CreateBounded<HomeLiveEvent>(new BoundedChannelOptions(Math.Max(1, capacity))
         {
@@ -51,6 +53,9 @@ public sealed class HomeLiveSubscription : IDisposable
 
     /// <summary>The signed-in admin this stream belongs to</summary>
     public string Owner { get; }
+
+    /// <summary>The session this stream belongs to</summary>
+    public string SessionKey { get; }
 
     /// <summary>Whether the Home Assistant link was up when the stream opened</summary>
     public bool Connected { get; internal set; }

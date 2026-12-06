@@ -59,6 +59,9 @@ public sealed class HomeLiveFeed : IAsyncDisposable
     /// <summary>The most streams open at once</summary>
     public int MaxClients => Math.Clamp(_options.LiveMaxClients, 1, 20);
 
+    /// <summary>The most streams one session may have open</summary>
+    public int MaxPerSession => Math.Clamp(_options.LiveMaxPerSession, 1, 20);
+
     /// <summary>The wait between heartbeats on an idle stream</summary>
     public TimeSpan Heartbeat => TimeSpan.FromSeconds(Math.Clamp(_options.LiveHeartbeatSeconds, 1, 55));
 
@@ -118,19 +121,20 @@ public sealed class HomeLiveFeed : IAsyncDisposable
     /// Opens a stream for the owner and starts the Home Assistant connection if this is the first one.
     /// </summary>
     /// <param name="owner">The signed-in admin</param>
+    /// <param name="sessionKey">The session's ticket key, so that one session cannot take every slot</param>
     /// <param name="ct">Cancellation</param>
-    /// <returns>The subscription, or null when <c>Home:LiveMaxClients</c> streams are already open</returns>
-    public async Task<HomeLiveSubscription?> AttachAsync(string owner, CancellationToken ct)
+    /// <returns>The subscription, or null when <c>Home:LiveMaxClients</c> streams are open, or the session already has <c>Home:LiveMaxPerSession</c></returns>
+    public async Task<HomeLiveSubscription?> AttachAsync(string owner, string sessionKey, CancellationToken ct)
     {
         HomeLiveSubscription subscription;
         lock (_gate)
         {
-            if (_subscriptions.Count >= MaxClients)
+            if (_subscriptions.Count >= MaxClients || _subscriptions.Count(s => s.SessionKey == sessionKey) >= MaxPerSession)
             {
                 return null;
             }
 
-            subscription = new HomeLiveSubscription(owner, Math.Clamp(_options.LiveClientQueue, 4, 1024), Detach) { Connected = _connected };
+            subscription = new HomeLiveSubscription(owner, sessionKey, Math.Clamp(_options.LiveClientQueue, 4, 1024), Detach) { Connected = _connected };
             _subscriptions.Add(subscription);
             CancelIdleLocked();
             if (_run == null)
@@ -149,10 +153,19 @@ public sealed class HomeLiveFeed : IAsyncDisposable
             subscription.Dispose();
             throw;
         }
-        catch (Exception ex) when (ex is HomeUnavailableException or HomeUpstreamException)
+        catch (Exception ex)
         {
-            // The stream still opens; it asks the page to refresh once the home can be read
-            _logger.LogWarning("A Home live stream opened before the home could be read ({Kind})", ex.GetType().Name);
+            // Home Assistant being unreachable is expected; anything else (the prefs store failing) must not
+            // leak the slot either. The stream still opens and asks the page to refresh once the home can be read.
+            if (ex is HomeUnavailableException or HomeUpstreamException)
+            {
+                _logger.LogWarning("A Home live stream opened before the home could be read ({Kind})", ex.GetType().Name);
+            }
+            else
+            {
+                _logger.LogError(ex, "A Home live stream opened before the home could be read");
+            }
+
             lock (_gate)
             {
                 subscription.AwaitingView = !_views.ContainsKey(owner);
@@ -161,6 +174,12 @@ public sealed class HomeLiveFeed : IAsyncDisposable
 
         return subscription;
     }
+
+    /// <summary>
+    /// Has the visible-device views rebuilt soon (after the Owner saved their choices), so a hide or a rename takes
+    /// effect on open streams at once and not at the next periodic refresh
+    /// </summary>
+    public void MarkViewsDirty() => ScheduleDirty();
 
     /// <summary>Closes every stream's source and the Home Assistant connection (host shutdown)</summary>
     /// <param name="cancellationToken">Gives up waiting for the connection to wind down</param>
@@ -277,6 +296,11 @@ public sealed class HomeLiveFeed : IAsyncDisposable
                 {
                     await using var socket = await _sockets.ConnectAsync(ct);
                     using var subscription = await socket.SubscribeAsync("subscribe_entities", null, ct);
+                    if (generation != Volatile.Read(ref _generation))
+                    {
+                        return;
+                    }
+
                     _state.Reset();
                     await foreach (var message in subscription.Events.ReadAllAsync(ct))
                     {
@@ -294,7 +318,7 @@ public sealed class HomeLiveFeed : IAsyncDisposable
                             continue;
                         }
 
-                        Publish(change);
+                        Publish(change, generation);
                     }
 
                     _logger.LogWarning("The Home Assistant live connection ended");
@@ -406,7 +430,7 @@ public sealed class HomeLiveFeed : IAsyncDisposable
     }
 
     /// <summary>Sends each changed entity to the streams that may see it</summary>
-    private void Publish(HomeLiveChange change)
+    private void Publish(HomeLiveChange change, int generation)
     {
         if (change.DirectoryMayHaveChanged)
         {
@@ -437,6 +461,12 @@ public sealed class HomeLiveFeed : IAsyncDisposable
                 var e = new HomeLiveEvent("entity", json);
                 lock (_gate)
                 {
+                    // A loop that was stopped and replaced (idle close, then a quick re-attach) must not publish
+                    if (generation != _generation)
+                    {
+                        return;
+                    }
+
                     foreach (var s in _subscriptions)
                     {
                         if (s.Owner == owner)
@@ -703,7 +733,7 @@ public sealed class HomeLiveFeed : IAsyncDisposable
         public string Signature { get; }
 
         /// <summary>The last patch sent per entity, so an unchanged one (attribute noise) is not sent again</summary>
-        public Dictionary<string, string> LastSent { get; set; } = new(StringComparer.Ordinal);
+        public System.Collections.Concurrent.ConcurrentDictionary<string, string> LastSent { get; set; } = new(StringComparer.Ordinal);
 
         public static OwnerView From(HomeSnapshot snapshot)
         {

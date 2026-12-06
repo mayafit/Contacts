@@ -69,6 +69,7 @@ public class HomeV2Service
     public const int MaxHistoryPoints = 300;
 
     private readonly HomeDirectory _directory;
+    private readonly HomeLiveFeed _live;
     private readonly HomeFence _fence;
     private readonly HomeAssistantClient _client;
     private readonly IHomePrefsStore _prefs;
@@ -77,10 +78,11 @@ public class HomeV2Service
     private readonly ILogger<HomeV2Service> _logger;
 
     /// <summary>Creates the service</summary>
-    public HomeV2Service(HomeDirectory directory, HomeFence fence, HomeAssistantClient client, IHomePrefsStore prefs,
+    public HomeV2Service(HomeDirectory directory, HomeLiveFeed live, HomeFence fence, HomeAssistantClient client, IHomePrefsStore prefs,
         HomeOptions options, TimeProvider time, ILogger<HomeV2Service> logger)
     {
         _directory = directory;
+        _live = live;
         _fence = fence;
         _client = client;
         _prefs = prefs;
@@ -98,8 +100,8 @@ public class HomeV2Service
         var snapshot = await BuildAsync(owner, fresh: false, ct);
         return new HomeV2State(snapshot.FetchedAt,
             snapshot.Rooms.Select(r => new HomeV2Room(r.Name, r.DeviceIds)).ToList(),
-            snapshot.Devices.Select(ToDto).ToList(),
-            includeHidden ? snapshot.HiddenDevices.Select(ToDto).ToList() : Array.Empty<HomeV2Device>(),
+            snapshot.Devices.Select(d => ToDto(d, readOnly: false)).ToList(),
+            includeHidden ? snapshot.HiddenDevices.Select(d => ToDto(d, readOnly: true)).ToList() : Array.Empty<HomeV2Device>(),
             snapshot.Whole);
     }
 
@@ -123,13 +125,13 @@ public class HomeV2Service
         try
         {
             var after = await BuildAsync(owner, fresh: true, ct);
-            return ToDto(after.FindDevice(plan.Device.Id) ?? plan.Device);
+            return ToDto(after.FindDevice(plan.Device.Id) ?? plan.Device, readOnly: false);
         }
         catch (Exception ex) when (ex is HomeUnavailableException or HomeUpstreamException)
         {
             // The action already happened; a failed re-read must not look like a failed action
             _logger.LogWarning(ex, "Home action {Action} on {EntityId} ran but the device could not be re-read", action, plan.Entity.EntityId);
-            return ToDto(plan.Device);
+            return ToDto(plan.Device, readOnly: false);
         }
     }
 
@@ -156,12 +158,25 @@ public class HomeV2Service
     /// <summary>The Owner's choices as stored (empty when none)</summary>
     public async Task<JsonElement> GetPrefsAsync(string owner, CancellationToken ct) => (await _prefs.GetAsync(owner, ct)).ToJson();
 
-    /// <summary>Validates and stores the Owner's choices, and returns them as stored</summary>
-    /// <exception cref="HomeInvalidInputException">The document is outside the schema</exception>
+    /// <summary>
+    /// Validates and stores the Owner's choices, and returns them as stored. Device ids must be in Home Assistant's
+    /// device registry (or already in the stored choices, so a device removed from Home Assistant does not make
+    /// every later save fail).
+    /// </summary>
+    /// <exception cref="HomeInvalidInputException">The document is outside the schema, or names a device that does not exist</exception>
     public async Task<JsonElement> SavePrefsAsync(string owner, JsonElement document, CancellationToken ct)
     {
         var prefs = HomePrefs.Parse(document);
+        var stored = await _prefs.GetAsync(owner, ct);
+        var registry = await _directory.GetAsync(false, ct);
+        var known = registry.Devices.Select(d => d.Id).ToHashSet(StringComparer.Ordinal);
+        if (prefs.Devices.Keys.Any(id => !known.Contains(id) && !stored.Devices.ContainsKey(id)))
+        {
+            throw new HomeInvalidInputException("Unknown device.");
+        }
+
         await _prefs.SaveAsync(owner, prefs, ct);
+        _live.MarkViewsDirty();
         _logger.LogInformation("Home choices saved by Owner {OwnerId}: {Devices} devices", owner, prefs.Devices.Count);
         return prefs.ToJson();
     }
@@ -198,17 +213,18 @@ public class HomeV2Service
         return HomeSnapshot.Build(raw, prefs, legacy, _time.GetUtcNow());
     }
 
-    private static HomeV2Device ToDto(HomeDeviceView d)
+    private static HomeV2Device ToDto(HomeDeviceView d, bool readOnly)
     {
-        var entities = d.Entities.Select(ToDto).ToList();
+        var entities = d.Entities.Select(e => ToDto(e, readOnly)).ToList();
         var primary = entities.FirstOrDefault(e => e.Category == null);
         return new HomeV2Device(d.Id, d.Name, d.Room, d.Kind, d.Order, d.Hidden, d.ControlEnabled, primary?.Available ?? entities.Any(e => e.Available),
             d.Manufacturer, d.Model, primary?.EntityId, d.AutoOff, d.SourceDeviceIds, entities);
     }
 
-    private static HomeV2Entity ToDto(HomeEntityView e)
+    private static HomeV2Entity ToDto(HomeEntityView e, bool readOnly)
     {
-        var actions = HomeFence.AllowedActions(e);
+        // A hidden device is listed only so it can be shown again: never controllable
+        IReadOnlyList<string> actions = readOnly ? Array.Empty<string>() : HomeFence.AllowedActions(e);
         var picture = e.State.Attributes.TryGetValue("entity_picture", out var p) && p.ValueKind == JsonValueKind.String
             && HomeImagePath.For(e.EntityId, p.GetString()) != null
             ? $"/api/home/v2/entities/{e.EntityId}/image"

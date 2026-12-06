@@ -73,14 +73,28 @@ public interface IHomeAssistantSocketFactory
 /// <summary>The production factory: <c>ws(s)://</c> the configured base URL, <c>/api/websocket</c></summary>
 public sealed class HomeAssistantSocketFactory : IHomeAssistantSocketFactory
 {
-    private readonly HomeOptions _options;
+    private readonly Func<HomeOptions> _options;
     private readonly ILoggerFactory _loggers;
+    private readonly HomeAuthState? _auth;
 
-    /// <summary>Creates the factory</summary>
+    /// <summary>Creates the factory over fixed options</summary>
     public HomeAssistantSocketFactory(HomeOptions options, ILoggerFactory loggers)
+        : this(() => options, loggers, null)
+    {
+    }
+
+    /// <summary>
+    /// Creates the factory over options read on every connect, so a token or address that the configuration
+    /// provider reloads is used by the next connection without a restart
+    /// </summary>
+    /// <param name="options">Returns the current options</param>
+    /// <param name="loggers">Logger source</param>
+    /// <param name="auth">Receives whether the token was refused (shown on the health endpoint)</param>
+    public HomeAssistantSocketFactory(Func<HomeOptions> options, ILoggerFactory loggers, HomeAuthState? auth)
     {
         _options = options;
         _loggers = loggers;
+        _auth = auth;
     }
 
     /// <summary>The WebSocket address for a base URL (http to ws, https to wss)</summary>
@@ -97,7 +111,8 @@ public sealed class HomeAssistantSocketFactory : IHomeAssistantSocketFactory
     public async Task<IHomeAssistantSocket> ConnectAsync(CancellationToken ct)
     {
         var logger = _loggers.CreateLogger<HomeAssistantSocket>();
-        if (string.IsNullOrWhiteSpace(_options.AccessToken))
+        var options = _options();
+        if (string.IsNullOrWhiteSpace(options.AccessToken))
         {
             logger.LogWarning("Home is enabled but Home__AccessToken is not set (Vault secret/data/contacts); the WebSocket is not opened");
             throw new HomeUnavailableException("Home Assistant is not configured.");
@@ -110,8 +125,15 @@ public sealed class HomeAssistantSocketFactory : IHomeAssistantSocketFactory
         timeout.CancelAfter(HomeAssistantSocket.ConnectTimeout);
         try
         {
-            await ws.ConnectAsync(ToWebSocketUri(_options.BaseUrl), timeout.Token);
-            await HomeAssistantSocket.AuthenticateAsync(ws, _options.AccessToken, logger, timeout.Token);
+            await ws.ConnectAsync(ToWebSocketUri(options.BaseUrl), timeout.Token);
+            await HomeAssistantSocket.AuthenticateAsync(ws, options.AccessToken, logger, timeout.Token);
+            _auth?.Set(false);
+        }
+        catch (HomeAuthRefusedException)
+        {
+            ws.Dispose();
+            _auth?.Set(true);
+            throw;
         }
         catch (Exception ex) when (ex is WebSocketException or HttpRequestException or OperationCanceledException && !ct.IsCancellationRequested)
         {
@@ -125,7 +147,7 @@ public sealed class HomeAssistantSocketFactory : IHomeAssistantSocketFactory
             throw;
         }
 
-        return new HomeAssistantSocket(ws, TimeSpan.FromSeconds(Math.Clamp(_options.SocketCommandTimeoutSeconds, 1, 120)), logger);
+        return new HomeAssistantSocket(ws, TimeSpan.FromSeconds(Math.Clamp(options.SocketCommandTimeoutSeconds, 1, 120)), logger);
     }
 }
 
@@ -255,6 +277,13 @@ public sealed class HomeAssistantSocket : IHomeAssistantSocket
 
         try
         {
+            // The receive loop may have ended between the check above and the registration, and would never
+            // fail this command: check again now that it is registered
+            if (_closed.Task.IsCompleted)
+            {
+                throw new HomeUnavailableException("The Home Assistant connection is closed.");
+            }
+
             await WriteCommandAsync(id, type, fields, ct);
             return (id, await tcs.Task.WaitAsync(_commandTimeout, ct));
         }
@@ -339,6 +368,8 @@ public sealed class HomeAssistantSocket : IHomeAssistantSocket
         }
         finally
         {
+            // Closed first: a command registered after the loop below sees it and fails at once
+            _closed.TrySetResult();
             var ended = new HomeUnavailableException("The Home Assistant connection ended.");
             foreach (var p in _pending.Values)
             {
@@ -349,8 +380,6 @@ public sealed class HomeAssistantSocket : IHomeAssistantSocket
             {
                 c.Writer.TryComplete();
             }
-
-            _closed.TrySetResult();
         }
     }
 

@@ -77,8 +77,11 @@ public class HomeOptions
     /// <summary>How long one WebSocket command may take (seconds)</summary>
     public int SocketCommandTimeoutSeconds { get; set; } = 10;
 
-    /// <summary>How many live streams (<c>GET /api/home/v2/live</c>) may be open at once, across all callers (1 to 20)</summary>
-    public int LiveMaxClients { get; set; } = 5;
+    /// <summary>How many live streams (<c>GET /api/home/v2/live</c>) may be open at once, across all sessions (1 to 20)</summary>
+    public int LiveMaxClients { get; set; } = 4;
+
+    /// <summary>How many live streams one session (one sign-in) may have open (1 to 20)</summary>
+    public int LiveMaxPerSession { get; set; } = 2;
 
     /// <summary>Seconds between heartbeat comments on an idle live stream (1 to 55; Cloudflare closes idle streams after about 100)</summary>
     public int LiveHeartbeatSeconds { get; set; } = 25;

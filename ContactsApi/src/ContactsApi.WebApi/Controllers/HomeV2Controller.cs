@@ -9,6 +9,7 @@ using System.Globalization;
 using System.Text.Json;
 using ContactsApi.Infrastructure.Home;
 using ContactsApi.WebApi.Services;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Mvc;
 
 namespace ContactsApi.WebApi.Controllers;
@@ -26,13 +27,16 @@ public class HomeV2Controller : HomeControllerBase
 
     private readonly HomeV2Service _home;
     private readonly HomeLiveFeed _live;
+    private readonly HomeLiveSessionCheck _session;
 
     /// <summary>Creates the controller</summary>
-    public HomeV2Controller(HomeV2Service home, HomeLiveFeed live, HomeOptions options, AdminEmails admin, ILogger<HomeV2Controller> logger)
+    public HomeV2Controller(HomeV2Service home, HomeLiveFeed live, HomeLiveSessionCheck session, HomeOptions options, AdminEmails admin,
+        ILogger<HomeV2Controller> logger)
         : base(options, admin, logger)
     {
         _home = home;
         _live = live;
+        _session = session;
     }
 
     /// <summary>
@@ -51,10 +55,16 @@ public class HomeV2Controller : HomeControllerBase
         }
 
         var ct = HttpContext.RequestAborted;
+        var authenticated = await HttpContext.AuthenticateAsync(EchoSessionDefaults.Scheme);
+        if (authenticated.Properties == null || !authenticated.Properties.Items.TryGetValue(EchoSessionDefaults.TicketKeyItem, out var sessionKey) || sessionKey == null)
+        {
+            return Fail(StatusCodes.Status401Unauthorized, "SESSION_EXPIRED", "Your Google session expired. Please sign in again.");
+        }
+
         HomeLiveSubscription? subscription;
         try
         {
-            subscription = await _live.AttachAsync(owner, ct);
+            subscription = await _live.AttachAsync(owner, sessionKey, ct);
         }
         catch (OperationCanceledException)
         {
@@ -67,6 +77,9 @@ public class HomeV2Controller : HomeControllerBase
             return Fail(StatusCodes.Status429TooManyRequests, "RATE_LIMITED", "Too many live streams are open.");
         }
 
+        // The stream outlives the request that authorised it: re-check the session every heartbeat, also while events flow
+        using var ended = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var watch = WatchSessionAsync(sessionKey, _live.Heartbeat, ended);
         using (subscription)
         {
             Response.StatusCode = StatusCodes.Status200OK;
@@ -80,18 +93,44 @@ public class HomeV2Controller : HomeControllerBase
                 var connected = subscription.Connected ? "true" : "false";
                 var seconds = ((int)heartbeat.TotalSeconds).ToString(CultureInfo.InvariantCulture);
                 await WriteLiveAsync($"retry: 5000\n\nevent: hello\ndata: {{\"connected\":{connected},\"heartbeatSeconds\":{seconds}}}\n\n", ct);
-                await foreach (var e in subscription.ReadAllAsync(heartbeat, ct))
+                await foreach (var e in subscription.ReadAllAsync(heartbeat, ended.Token))
                 {
-                    await WriteLiveAsync(e.IsHeartbeat ? ": keepalive\n\n" : $"event: {e.Name}\ndata: {e.Data}\n\n", ct);
+                    await WriteLiveAsync(e.IsHeartbeat ? ": keepalive\n\n" : $"event: {e.Name}\ndata: {e.Data}\n\n", ended.Token);
                 }
             }
             catch (Exception ex) when (ex is OperationCanceledException or IOException or ObjectDisposedException)
             {
-                // The client left (or stopped reading for too long)
+                // The client left, stopped reading for too long, or the session ended
+            }
+            finally
+            {
+                ended.Cancel();
+                await watch;
             }
         }
 
         return new EmptyResult();
+    }
+
+    /// <summary>Ends the stream (cancels <paramref name="ended"/>) when the session no longer is a signed-in admin's</summary>
+    private async Task WatchSessionAsync(string sessionKey, TimeSpan every, CancellationTokenSource ended)
+    {
+        try
+        {
+            using var timer = new PeriodicTimer(every);
+            while (await timer.WaitForNextTickAsync(ended.Token))
+            {
+                if (!await _session.IsStillAdminAsync(sessionKey))
+                {
+                    ended.Cancel();
+                    return;
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // The stream ended first
+        }
     }
 
     private async Task WriteLiveAsync(string text, CancellationToken ct)
