@@ -302,4 +302,51 @@ describe('BackendApiClient', () => {
       );
     });
   });
+  describe('Home v2 calls', () => {
+    const ok = (data: unknown = {}) =>
+      (global.fetch as jest.Mock).mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ success: true, data }),
+      });
+    const lastCall = () => {
+      const calls = (global.fetch as jest.Mock).mock.calls as [string, RequestInit][];
+      return calls[calls.length - 1];
+    };
+
+    it('encodes the entity id and the action in the action address and sends the CSRF header', async () => {
+      ok();
+      await client.homeAction('switch.a/b?c', 'turn_on', { minutes: 15 });
+      const [url, init] = lastCall();
+      expect(url).toBe('http://localhost:5000/api/home/v2/entities/switch.a%2Fb%3Fc/actions/turn_on');
+      expect(init.method).toBe('POST');
+      expect(init.body).toBe(JSON.stringify({ minutes: 15 }));
+      expect((init.headers as Record<string, string>)[ECHO_REQUEST_HEADER]).toBe('1');
+    });
+
+    it('replaces the prefs document with PUT /home/v2/prefs', async () => {
+      ok({ version: 1, devices: {} });
+      const doc = { version: 1 as const, devices: { d1: { name: 'Heater' } } };
+      await client.homePutPrefs(doc);
+      const [url, init] = lastCall();
+      expect(url).toBe('http://localhost:5000/api/home/v2/prefs');
+      expect(init.method).toBe('PUT');
+      expect(init.body).toBe(JSON.stringify(doc));
+      expect((init.headers as Record<string, string>)[ECHO_REQUEST_HEADER]).toBe('1');
+    });
+
+    it('accepts only the v2 image path of an entity', () => {
+      expect(client.homeImageUrl('/api/home/v2/entities/media_player.tv/image', 'abc')).toBe(
+        'http://localhost:5000/api/home/v2/entities/media_player.tv/image?v=abc',
+      );
+      expect(client.homeImageUrl('https://evil.test/x.png')).toBeNull();
+      expect(client.homeImageUrl('/api/home/v2/entities/../../x/image')).toBeNull();
+      expect(client.homeImageUrl('//evil.test/api/home/v2/entities/a/image')).toBeNull();
+      expect(client.homeImageUrl(null)).toBeNull();
+    });
+
+    it('opens the live stream on the v2 address', () => {
+      expect(client.homeLiveUrl()).toBe('http://localhost:5000/api/home/v2/live');
+    });
+  });
 });

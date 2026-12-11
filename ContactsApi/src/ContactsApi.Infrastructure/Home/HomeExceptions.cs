@@ -13,6 +13,15 @@ public class HomeUnavailableException : Exception
     }
 }
 
+/// <summary>Home Assistant refused the access token; retrying with the same token cannot succeed (503 HOME_UNAVAILABLE)</summary>
+public class HomeAuthRefusedException : HomeUnavailableException
+{
+    /// <summary>Creates the error</summary>
+    public HomeAuthRefusedException() : base("Home Assistant refused the access token.")
+    {
+    }
+}
+
 /// <summary>Home Assistant answered with an error status (502)</summary>
 public class HomeUpstreamException : Exception
 {
@@ -22,6 +31,27 @@ public class HomeUpstreamException : Exception
 
     /// <summary>The status Home Assistant answered with</summary>
     public int StatusCode { get; }
+
+    /// <summary>Creates the error for a failure that has no HTTP status (a WebSocket command refused)</summary>
+    public HomeUpstreamException(string message) : base(message) => StatusCode = 0;
+}
+
+/// <summary>The entity or picture is not there for this caller (404 NOT_FOUND)</summary>
+public class HomeNotFoundException : Exception
+{
+    /// <summary>Creates the error</summary>
+    public HomeNotFoundException() : base("Not found.")
+    {
+    }
+}
+
+/// <summary>One action per entity per 2 seconds was exceeded (429 RATE_LIMITED)</summary>
+public class HomeRateLimitedException : Exception
+{
+    /// <summary>Creates the error</summary>
+    public HomeRateLimitedException() : base("Wait a moment before acting on this device again.")
+    {
+    }
 }
 
 /// <summary>The device or action is not in the catalog, or the body is out of range (400 INVALID_INPUT)</summary>

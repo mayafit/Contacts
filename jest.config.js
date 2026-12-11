@@ -9,7 +9,7 @@ module.exports = {
     customExportConditions: [''],
   },
 
-  testPathIgnorePatterns: ['/node_modules/', '/dist/'],
+  testPathIgnorePatterns: ['/node_modules/', '/dist/', '/__tests__/fixtures.ts$'],
   reporters: [
     'default',
     [

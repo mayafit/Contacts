@@ -57,6 +57,13 @@ public class SettingsController : ControllerBase
         var owner = HttpContext.OwnerId()!;
         try
         {
+            // Kinds a module validates itself (home, home-shortcuts) are not reachable through the generic endpoint
+            var kind = (string?)RouteData.Values["kind"];
+            if (kind == null || !OwnerSettingsService.Kinds.Contains(kind))
+            {
+                throw new ArgumentException($"Unknown settings kind: {kind}");
+            }
+
             return Ok(ApiResponse<T>.SuccessResponse(await action(HttpContext.RequestServices.GetRequiredService<OwnerSettingsService>(), owner)));
         }
         catch (ArgumentException ex)

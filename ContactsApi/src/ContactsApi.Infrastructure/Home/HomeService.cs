@@ -144,10 +144,13 @@ public class HomeService
     private readonly HomeOptions _options;
     private readonly TimeProvider _time;
     private readonly ILogger<HomeService> _logger;
+    private readonly HomeAuthState? _auth;
 
     /// <summary>Creates the service</summary>
-    public HomeService(HomeAssistantClient client, HomeCatalog catalog, HomeOptions options, TimeProvider time, ILogger<HomeService> logger)
+    public HomeService(HomeAssistantClient client, HomeCatalog catalog, HomeOptions options, TimeProvider time, ILogger<HomeService> logger,
+        HomeAuthState? auth = null)
     {
+        _auth = auth;
         _client = client;
         _catalog = catalog;
         _options = options;
@@ -214,11 +217,11 @@ public class HomeService
         try
         {
             var version = await _client.GetVersionAsync(ct);
-            return new HomeHealthResponse(true, version, null, _time.GetUtcNow());
+            return new HomeHealthResponse(true, version, null, _time.GetUtcNow(), _auth?.Describe());
         }
         catch (Exception ex) when (ex is HomeUnavailableException or HomeUpstreamException)
         {
-            return new HomeHealthResponse(false, null, null, _time.GetUtcNow());
+            return new HomeHealthResponse(false, null, null, _time.GetUtcNow(), _auth?.Describe());
         }
     }
 

@@ -17,6 +17,8 @@ public sealed class FakeHomeAssistant : HttpMessageHandler
 
     public Dictionary<string, string> States { get; } = new();
     public string Logbook { get; set; } = "[]";
+    public string History { get; set; } = "[[]]";
+    public Dictionary<string, (string ContentType, byte[] Body)> Binary { get; } = new();
     public HttpStatusCode? FailWith { get; set; }
     public Exception? Throw { get; set; }
     public HashSet<string> FailEntities { get; } = new();
@@ -45,6 +47,18 @@ public sealed class FakeHomeAssistant : HttpMessageHandler
         }
 
         var path = request.RequestUri.AbsolutePath;
+        if (Binary.TryGetValue(path, out var binary))
+        {
+            var image = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(binary.Body) };
+            image.Content.Headers.ContentType = new MediaTypeHeaderValue(binary.ContentType);
+            return image;
+        }
+
+        if (path.StartsWith("/api/history/period/", StringComparison.Ordinal))
+        {
+            return Json(History);
+        }
+
         if (path.StartsWith("/api/states/", StringComparison.Ordinal))
         {
             var entity = Uri.UnescapeDataString(path["/api/states/".Length..]);
@@ -773,6 +787,19 @@ public class HomeEndpointTests
         var down = await host.GetAsync("/api/home/health");
         Assert.Equal(HttpStatusCode.OK, down.StatusCode);
         Assert.False((await DataAsync(down)).GetProperty("reachable").GetBoolean());
+    }
+
+    [Fact]
+    public async Task Health_says_when_home_assistant_refuses_the_websocket_token()
+    {
+        await using var host = await StartAsync(Ha());
+        Assert.Equal(JsonValueKind.Null, (await DataAsync(await host.GetAsync("/api/home/health"))).GetProperty("homeAssistantAuth").ValueKind);
+
+        host.Services.GetRequiredService<HomeAuthState>().Set(true);
+        Assert.Equal("refused", (await DataAsync(await host.GetAsync("/api/home/health"))).GetProperty("homeAssistantAuth").GetString());
+
+        host.Services.GetRequiredService<HomeAuthState>().Set(false);
+        Assert.Equal(JsonValueKind.Null, (await DataAsync(await host.GetAsync("/api/home/health"))).GetProperty("homeAssistantAuth").ValueKind);
     }
 
     public static IEnumerable<object[]> HomeCalls() => new[]

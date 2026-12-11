@@ -34,6 +34,27 @@ public static class HomeRegistration
             })
             .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
         services.AddScoped<HomeService>();
+
+        // v2 (story 23.16): the discovered directory, the fence, and the Owner's choices
+        // The sockets read the token and address from the options monitor on every connect, so a
+        // configuration provider that reloads (the process environment does not) is picked up without a restart
+        services.AddOptions<HomeOptions>().Bind(configuration.GetSection(HomeOptions.Section))
+            .PostConfigure(o => o.BaseUrl = string.IsNullOrWhiteSpace(o.BaseUrl) ? HomeOptions.DefaultBaseUrl : o.BaseUrl);
+        services.AddSingleton<HomeAuthState>();
+        services.TryAddSingleton<IHomeAssistantSocketFactory>(sp =>
+        {
+            var monitor = sp.GetRequiredService<Microsoft.Extensions.Options.IOptionsMonitor<HomeOptions>>();
+            return new HomeAssistantSocketFactory(() => monitor.CurrentValue, sp.GetRequiredService<ILoggerFactory>(), sp.GetRequiredService<HomeAuthState>());
+        });
+        services.AddSingleton<HomeDirectory>();
+        services.AddSingleton<HomeFence>();
+        services.TryAddScoped<IHomePrefsStore, OwnerHomePrefsStore>();
+        services.AddScoped<HomeV2Service>();
+
+        // Live updates (story 23.17): one shared WebSocket to Home Assistant, opened only while a stream is open
+        services.AddSingleton<HomeLiveFeed>();
+        services.AddHostedService<HomeLiveFeedHost>();
+        services.AddSingleton<HomeLiveSessionCheck>();
         return services;
     }
 }
