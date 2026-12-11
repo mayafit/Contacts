@@ -185,7 +185,7 @@ describe('tiles per capability', () => {
   it('shows the brief, the whole-home strip and what needs attention', async () => {
     await load();
     expect(screen.getByTestId('brief')).toHaveTextContent(/on|playing/);
-    const strip = screen.getByRole('region', { name: 'Whole home' });
+    const strip = screen.getByRole('region', { name: 'Home status' });
     expect(within(strip).getByText('Weather')).toBeInTheDocument();
     expect(within(strip).getByText('Partly cloudy')).toBeInTheDocument();
     expect(within(strip).getByText('Up')).toBeInTheDocument();
@@ -238,7 +238,7 @@ describe('actions', () => {
     const sheet = await openSheet('dev-samsung-tv');
     const slider = within(sheet).getByRole('slider', { name: 'Volume' });
     fireEvent.change(slider, { target: { value: '50' } });
-    fireEvent.keyUp(slider);
+    fireEvent.blur(slider);
     expect(client.homeAction).toHaveBeenCalledWith('media_player.living_room_samsung', 'volume_set', { volume: 0.5 });
     await flush();
     fireEvent.click(within(sheet).getByRole('button', { name: 'TV' }));
@@ -281,7 +281,7 @@ describe('actions', () => {
     const sheet = await openSheet('dev-ac');
     expect(within(sheet).getByRole('button', { name: 'Raise' })).toBeDisabled();
     fireEvent.click(within(sheet).getByRole('button', { name: 'Lower' }));
-    expect(client.homeAction).toHaveBeenCalledWith('climate.ac', 'set_temperature', { temperature: 25 });
+    await waitFor(() => expect(client.homeAction).toHaveBeenCalledWith('climate.ac', 'set_temperature', { temperature: 25 }), { timeout: 3000 });
     await flush();
     fireEvent.click(within(sheet).getByRole('button', { name: 'Heat' }));
     expect(client.homeAction).toHaveBeenCalledWith('climate.ac', 'set_hvac_mode', { mode: 'heat' });
@@ -370,8 +370,17 @@ describe('loading problems', () => {
   it('treats a 404 as Home not being available to this user', async () => {
     client.homeState.mockRejectedValue(new ApiRequestError('no', 404, 'NOT_FOUND'));
     render(<HomePage />);
-    expect(await screen.findByText('Could not load the devices.')).toBeInTheDocument();
+    const panel = await screen.findByTestId('not-available');
+    expect(within(panel).getByText("Home isn't available")).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Rooms' })).toBeNull();
+    expect(screen.queryByText('Could not load the devices.')).toBeNull();
+  });
+
+  it('says Home is not available in Hebrew', async () => {
+    window.localStorage.setItem('echo-home-lang', 'he');
+    client.homeState.mockRejectedValue(new ApiRequestError('no', 404, 'NOT_FOUND'));
+    render(<HomePage />);
+    expect(within(await screen.findByTestId('not-available')).getByText('הבית אינו זמין')).toBeInTheDocument();
   });
 });
 
@@ -563,7 +572,8 @@ describe("the Owner's choices", () => {
     await waitFor(() => expect(put).toHaveBeenCalled());
     const devices = (put.mock.calls[0][0] as HomePrefsDoc).devices;
     expect(devices['dev-partner-1'].mergeGroup).toMatch(/^[a-z0-9_-]{1,40}$/);
-    expect(devices['dev-partner-2']).toMatchObject({ mergeGroup: devices['dev-partner-1'].mergeGroup, name: 'Partner TV Box', controlEnabled: true });
+    expect(devices['dev-partner-2']).toMatchObject({ mergeGroup: devices['dev-partner-1'].mergeGroup, name: 'Partner TV Box' });
+    expect(devices['dev-partner-2'].controlEnabled).toBeUndefined(); // a merge never turns control on
   });
 
   it('asks before turning control on, then sets it on every Home Assistant device of a merged device', async () => {
@@ -778,5 +788,85 @@ describe('accessibility', () => {
       expect((b.textContent ?? '').trim() || b.getAttribute('aria-label')).toBeTruthy();
     }
     expect(CONTROLLED.length).toBeGreaterThan(0);
+  });
+});
+
+describe('review fixes', () => {
+  it('adds up thermostat taps and sends once after a short quiet time', async () => {
+    const withClimate = makeState({
+      prefs: { version: 1, devices: { ...prefsWithControl().devices, 'dev-ac': { controlEnabled: true } } },
+      edit: (raw) => raw.push({
+        id: 'dev-ac', name: 'AC', area: 'Bedroom', manufacturer: 'Tuya', model: 'AC',
+        entities: [{
+          entityId: 'climate.ac', name: 'AC', domain: 'climate', state: 'cool', category: null, picture: null, platform: 'tuya', lastChangedMinutesAgo: 5,
+          attributes: { hvac_modes: ['off', 'cool'], hvac_mode: 'cool', min_temp: 16, max_temp: 30, temperature: 22, current_temperature: 24 },
+        }],
+      }),
+    });
+    await load(withClimate);
+    const sheet = await openSheet('dev-ac');
+    const raise = within(sheet).getByRole('button', { name: 'Raise' });
+    fireEvent.click(raise);
+    fireEvent.click(raise);
+    fireEvent.click(raise);
+    expect(within(sheet).getByText('25°')).toBeInTheDocument(); // shown at once
+    expect(client.homeAction).not.toHaveBeenCalled();
+    await waitFor(() => expect(client.homeAction).toHaveBeenCalledTimes(1), { timeout: 3000 });
+    expect(client.homeAction).toHaveBeenCalledWith('climate.ac', 'set_temperature', { temperature: 25 });
+  });
+
+  it('sends a keyboard-changed slider once, after the keys stop, and keeps focus while busy', async () => {
+    await load();
+    const sheet = await openSheet('dev-samsung-tv');
+    const slider = within(sheet).getByRole('slider', { name: 'Volume' });
+    slider.focus();
+    fireEvent.change(slider, { target: { value: '41' } });
+    fireEvent.keyUp(slider);
+    fireEvent.change(slider, { target: { value: '42' } });
+    fireEvent.keyUp(slider);
+    expect(client.homeAction).not.toHaveBeenCalled();
+    await waitFor(() => expect(client.homeAction).toHaveBeenCalledTimes(1), { timeout: 3000 });
+    expect(client.homeAction).toHaveBeenCalledWith('media_player.living_room_samsung', 'volume_set', { volume: 0.42 });
+    expect(document.activeElement).toBe(slider);
+    expect(slider).not.toBeDisabled();
+  });
+
+  it('puts the slider back to the server value when the call fails', async () => {
+    await load();
+    const sheet = await openSheet('dev-samsung-tv');
+    const slider = within(sheet).getByRole('slider', { name: 'Volume' }) as HTMLInputElement;
+    const before = slider.value;
+    client.homeAction.mockRejectedValueOnce(new api.ApiRequestError('no', 400, 'NOT_ALLOWED'));
+    fireEvent.change(slider, { target: { value: '90' } });
+    fireEvent.blur(slider);
+    await screen.findByText('Not allowed');
+    await waitFor(() => expect((within(sheet).getByRole('slider', { name: 'Volume' }) as HTMLInputElement).value).toBe(before));
+  });
+
+  it('gives each room an id without spaces, and keeps a real room called Other apart from the rest', async () => {
+    await load(makeState({ edit: (raw) => { raw.find((d) => d.id === 'dev-router').area = 'Other'; } }));
+    const sections = [...document.querySelectorAll('section.room')];
+    const ids = sections.map((s) => s.getAttribute('aria-labelledby')!);
+    expect(new Set(ids).size).toBe(ids.length);
+    for (const id of ids) {
+      expect(id).not.toMatch(/\s/);
+      expect(document.getElementById(id)).not.toBeNull();
+    }
+    const others = [...document.querySelectorAll('.room-h b')].filter((b) => b.textContent === 'Other');
+    expect(others.length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByRole('region', { name: 'Living Room' })).toBeInTheDocument();
+  });
+
+  it('shows a device with no Owner name under its one controllable entity\'s name', async () => {
+    prefsStore({ version: 1, devices: {} });
+    await load(makeState({ prefs: { version: 1, devices: {} } }));
+    expect(within(tile('dev-switcher')).getByText('Water heater')).toBeInTheDocument();
+    expect(within(tile('dev-switcher')).queryByText('Second floor Switcher Touch')).toBeNull();
+  });
+
+  it('keeps the name the Owner gave', async () => {
+    prefsStore({ version: 1, devices: { 'dev-switcher': { name: 'Boiler' } } });
+    await load(makeState({ prefs: { version: 1, devices: { 'dev-switcher': { name: 'Boiler' } } } }));
+    await waitFor(() => expect(within(tile('dev-switcher')).getByText('Boiler')).toBeInTheDocument());
   });
 });

@@ -6,10 +6,19 @@
  * @module Contacts/home/useHomeData
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiRequestError, backendApiClient } from '../../../services/api/BackendApiClient';
 import { logger } from '../../../shared/logger';
-import { optimisticDevice, patchEntity, replaceDevice, stampDevice, stampState } from './model';
+import {
+  displayName,
+  optimisticDevice,
+  patchEntity,
+  replaceDevice,
+  rollbackEntity,
+  stampDevice,
+  stampState,
+  withDisplayNames,
+} from './model';
 import type {
   HomeActionBody,
   HomeActivityEntry,
@@ -29,7 +38,7 @@ export const ACTIVITY_POLL_MS = 30000;
 export const HEALTH_POLL_MS = 60000;
 
 /** Why the devices could not be loaded */
-export type LoadProblem = 'unreachable' | 'error' | null;
+export type LoadProblem = 'unreachable' | 'error' | 'not_available' | null;
 
 /** The reason a request failed, in words the toast has texts for */
 export type FailureKind = 'not_allowed' | 'unreachable' | 'wait' | 'generic' | 'prefs';
@@ -38,13 +47,16 @@ export type FailureKind = 'not_allowed' | 'unreachable' | 'wait' | 'generic' | '
  * Classifies a failed call.
  * @param err - What the call threw
  * @returns 400 is "not allowed", 429 is "wait", 502, 503 and a network failure are
- * "unreachable", anything else is "generic"
+ * "unreachable", 404 is "not_available" (Home is not turned on for this user), anything else
+ * is "generic"
  */
-export const classifyFailure = (err: unknown): FailureKind => {
+export const classifyFailure = (err: unknown): FailureKind | 'not_available' => {
   if (!(err instanceof ApiRequestError)) {
     return 'unreachable';
   }
   switch (err.status) {
+    case 404:
+      return 'not_available';
     case 400:
       return 'not_allowed';
     case 429:
@@ -82,6 +94,18 @@ export interface HomeData {
 }
 
 /**
+ * The Home Assistant device ids the Owner gave a name.
+ * @param doc - The choices
+ * @returns The ids
+ */
+const namesOf = (doc: HomePrefsDoc | undefined): ReadonlySet<string> =>
+  new Set(
+    Object.entries(doc?.devices ?? {})
+      .filter(([, p]) => !!p?.name)
+      .map(([id]) => id),
+  );
+
+/**
  * Home data for the page.
  * @returns State, feeds, and the action and prefs runners
  */
@@ -96,6 +120,12 @@ export const useHomeData = (): HomeData => {
   const [hidden, setHidden] = useState<HomeDevice[] | null>(null);
   const alive = useRef(true);
   const inflight = useRef<Promise<void> | null>(null);
+  // Saves of the Owner's choices run one after the other
+  const prefsQueue = useRef<Promise<unknown>>(Promise.resolve());
+  const hiddenOpen = useRef(false);
+  // Home Assistant device ids the Owner gave a name (they keep it; the rest show entity names)
+  const [ownerNamed, setOwnerNamed] = useState<ReadonlySet<string>>(new Set());
+  const available = problem !== 'not_available';
   const seq = useRef(0);
 
   useEffect(() => {
@@ -106,17 +136,20 @@ export const useHomeData = (): HomeData => {
   }, []);
 
   const fail = useCallback((err: unknown, saving = false): void => {
-    seq.current += 1;
     const kind = classifyFailure(err);
+    if (kind === 'not_available') {
+      setProblem('not_available');
+      return;
+    }
+    seq.current += 1;
     // Saving a choice that is refused or fails says so; a wait or an outage keeps its own words
     setFailure({ kind: saving && (kind === 'generic' || kind === 'not_allowed') ? 'prefs' : kind, seq: seq.current });
   }, []);
 
-  const loadState = useCallback((): Promise<void> => {
-    if (inflight.current) {
-      return inflight.current;
-    }
-    const run = (async () => {
+  const startLoad = useCallback((): Promise<void> => {
+    // eslint-disable-next-line prefer-const
+    let run: Promise<void> | undefined;
+    run = (async () => {
       try {
         const s = await backendApiClient.homeState();
         if (alive.current) {
@@ -125,12 +158,14 @@ export const useHomeData = (): HomeData => {
         }
       } catch (err) {
         if (alive.current) {
-          const unreachable = classifyFailure(err) === 'unreachable';
-          logger.warn({ context: 'Contacts/home', metadata: { unreachable } }, 'Home state failed');
-          setProblem(unreachable ? 'unreachable' : 'error');
+          const kind = classifyFailure(err);
+          logger.warn({ context: 'Contacts/home', metadata: { kind } }, 'Home state failed');
+          setProblem(kind === 'unreachable' ? 'unreachable' : kind === 'not_available' ? 'not_available' : 'error');
         }
       } finally {
-        inflight.current = null;
+        if (inflight.current === run) {
+          inflight.current = null;
+        }
         if (alive.current) {
           setLoading(false);
         }
@@ -139,6 +174,25 @@ export const useHomeData = (): HomeData => {
     inflight.current = run;
     return run;
   }, []);
+
+  /**
+   * Reads /state. A load already running is shared, unless `force` is set: that waits for it
+   * and then reads again, because the running one may have started before a change was saved.
+   */
+  const loadState = useCallback(
+    (force = false): Promise<void> => {
+      if (!inflight.current) {
+        return startLoad();
+      }
+      if (!force) {
+        return inflight.current;
+      }
+      const chained = inflight.current.then(() => startLoad());
+      inflight.current = chained;
+      return chained;
+    },
+    [startLoad],
+  );
 
   const loadActivity = useCallback(async () => {
     try {
@@ -170,6 +224,7 @@ export const useHomeData = (): HomeData => {
 
   // The stream is opened first (its effect runs before the load below), then /state is read
   const mode = useHomeLive({
+    enabled: available,
     url: backendApiClient.homeLiveUrl(),
     onEntity: (e) => {
       if (alive.current) {
@@ -185,9 +240,9 @@ export const useHomeData = (): HomeData => {
     void loadState();
   }, [loadState]);
 
-  const reload = usePolling(loadState, STATE_POLL_MS, mode === 'polling');
-  usePolling(loadActivity, ACTIVITY_POLL_MS);
-  usePolling(loadHealth, HEALTH_POLL_MS);
+  const reload = usePolling(loadState, STATE_POLL_MS, mode === 'polling' && available);
+  usePolling(loadActivity, ACTIVITY_POLL_MS, available);
+  usePolling(loadHealth, HEALTH_POLL_MS, available);
 
   const act = useCallback(
     async (
@@ -209,8 +264,8 @@ export const useHomeData = (): HomeData => {
         ok = true;
       } catch (err) {
         if (alive.current) {
-          // Roll back this device only; live patches of other devices stay
-          setState((s) => (s ? replaceDevice(s, device) : s));
+          // Roll back this entity only; live patches of other entities and devices stay
+          setState((s) => (s ? rollbackEntity(s, device, entityId) : s));
           fail(err);
         }
       } finally {
@@ -228,6 +283,7 @@ export const useHomeData = (): HomeData => {
   );
 
   const loadHidden = useCallback(async () => {
+    hiddenOpen.current = true;
     try {
       const s = await backendApiClient.homeState(true);
       if (alive.current) {
@@ -240,7 +296,19 @@ export const useHomeData = (): HomeData => {
     }
   }, [fail]);
 
-  const savePrefs = useCallback(
+  // Which devices the Owner named: read once; every save keeps it current
+  useEffect(() => {
+    void Promise.resolve()
+      .then(() => backendApiClient.homeGetPrefs())
+      .then((doc) => {
+        if (alive.current) {
+          setOwnerNamed(namesOf(doc));
+        }
+      })
+      .catch(() => undefined);
+  }, []);
+
+  const doSave = useCallback(
     async (edit: (doc: HomePrefsDoc) => HomePrefsDoc | null): Promise<boolean> => {
       try {
         const current = await backendApiClient.homeGetPrefs();
@@ -250,8 +318,9 @@ export const useHomeData = (): HomeData => {
         }
         await backendApiClient.homePutPrefs(next);
         if (alive.current) {
-          await loadState();
-          if (hidden !== null) {
+          setOwnerNamed(namesOf(next));
+          await loadState(true);
+          if (hiddenOpen.current) {
             await loadHidden();
           }
         }
@@ -263,11 +332,31 @@ export const useHomeData = (): HomeData => {
         return false;
       }
     },
-    [fail, hidden, loadHidden, loadState],
+    [fail, loadHidden, loadState],
+  );
+
+  /** Reads the choices, applies the edit and saves, after every earlier save has landed */
+  const savePrefs = useCallback(
+    (edit: (doc: HomePrefsDoc) => HomePrefsDoc | null): Promise<boolean> => {
+      const run = prefsQueue.current.then(() => doSave(edit));
+      prefsQueue.current = run.catch(() => undefined);
+      return run;
+    },
+    [doSave],
+  );
+
+  const shown = useMemo(() => (state ? withDisplayNames(state, ownerNamed) : null), [state, ownerNamed]);
+  const hiddenShown = useMemo(
+    () =>
+      hidden?.map((d) => {
+        const name = displayName(d, d.sourceDeviceIds.some((id) => ownerNamed.has(id)));
+        return name === d.name ? d : { ...d, name };
+      }) ?? null,
+    [hidden, ownerNamed],
   );
 
   return {
-    state,
+    state: shown,
     loading,
     problem,
     mode,
@@ -277,7 +366,7 @@ export const useHomeData = (): HomeData => {
     failure,
     act,
     savePrefs,
-    hidden,
+    hidden: hiddenShown,
     loadHidden,
     reload,
   };

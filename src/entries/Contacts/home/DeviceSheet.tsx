@@ -6,7 +6,7 @@
  * @module Contacts/home/DeviceSheet
  */
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { backendApiClient } from '../../../services/api/BackendApiClient';
 import {
   ClimateControl,
@@ -58,7 +58,7 @@ export interface SheetProps {
   pending: ReadonlySet<string>;
   /** Element that opened the sheet; it gets focus back on close */
   opener: HTMLElement | null;
-  onAct: (device: HomeDevice, entity: HomeEntity, action: string, body?: HomeActionBody) => void;
+  onAct: (device: HomeDevice, entity: HomeEntity, action: string, body?: HomeActionBody) => Promise<boolean> | void;
   onPrefs: (edit: (doc: HomePrefsDoc) => HomePrefsDoc | null) => Promise<boolean>;
   onClose: () => void;
 }
@@ -322,9 +322,8 @@ const DeviceSheet: React.FC<SheetProps> = (props) => {
 
   const main = mainEntities(device);
   const details = detailEntities(device);
-  const power = useMemo(
-    () => main.find((e) => e.domain === 'sensor' && (e.attributes.device_class === 'power' || e.attributes.unit_of_measurement === 'W')),
-    [main],
+  const power = main.find(
+    (e) => e.domain === 'sensor' && (e.attributes.device_class === 'power' || e.attributes.unit_of_measurement === 'W'),
   );
   const powerValues = useHistoryValues(isTimerSwitch(device) && power ? power.entityId : null);
   const gauges = gaugeSensors(device);

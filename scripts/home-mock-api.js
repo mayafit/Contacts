@@ -327,6 +327,6 @@ const server = http.createServer(async (req, res) => {
   return fail(res, 404, 'NOT_FOUND', 'Not part of the Home mock.');
 });
 
-server.listen(PORT, () => {
-  process.stdout.write(`Home mock API on http://localhost:${PORT}/api (scenario: ${SCENARIO})\n`);
+server.listen(PORT, '127.0.0.1', () => {
+  process.stdout.write(`Home mock API on http://127.0.0.1:${PORT}/api (scenario: ${SCENARIO})\n`);
 });

@@ -6,7 +6,7 @@
  * @module Contacts/home/HomePage
  */
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Box, GlobalStyles } from '@mui/material';
 import {
   RUNBOOK_AI_URL,
@@ -177,6 +177,7 @@ const ActivityRow: React.FC<{ entry: HomeActivityEntry; t: Translate; lang: Home
  * @returns Page element
  */
 const HomePage: React.FC = () => {
+  const uid = useId();
   const ui = useHomeUi();
   const { t, lang, dir, theme } = ui;
   const data = useHomeData();
@@ -197,11 +198,13 @@ const HomePage: React.FC = () => {
   const rooms = useMemo(() => {
     const s = data.state;
     if (!s) {
-      return [] as { name: string; devices: HomeDevice[] }[];
+      return [] as { key: string; name: string; devices: HomeDevice[] }[];
     }
     const placed = new Set<string>();
+    // Ids come from the position, never from the name (a name may hold spaces or quotes)
     const list = s.rooms
-      .map((r) => ({
+      .map((r, i) => ({
+        key: `r${i}`,
         name: r.name,
         devices: r.deviceIds.flatMap((id) => {
           const d = byId.get(id);
@@ -213,7 +216,8 @@ const HomePage: React.FC = () => {
       }))
       .filter((r) => r.devices.length > 0);
     const rest = s.devices.filter((d) => !placed.has(d.id));
-    return rest.length > 0 ? [...list, { name: 'Other', devices: rest }] : list;
+    // The group of devices without a room has an empty name, so a real room called "Other" is a different group
+    return rest.length > 0 ? [...list, { key: 'none', name: '', devices: rest }] : list;
   }, [data.state, byId]);
 
   // The clock is read when the state or the feed changes, which is when the sentences can change
@@ -250,7 +254,7 @@ const HomePage: React.FC = () => {
   const act = data.act;
   const onAct = useCallback(
     (device: HomeDevice, entity: HomeEntity, action: string, body?: HomeActionBody) => {
-      void act(device, entity.entityId, action, body);
+      return act(device, entity.entityId, action, body);
     },
     [act],
   );
@@ -340,6 +344,14 @@ const HomePage: React.FC = () => {
         <div className="ask-slot" data-testid="ask-home-slot" hidden />
 
         <main>
+          {data.problem === 'not_available' && (
+            <div className="alert" role="alert" data-testid="not-available">
+              <div>
+                <b>{t('na_t')}</b>
+                {t('na_b')}
+              </div>
+            </div>
+          )}
           {data.problem === 'unreachable' && (
             <div className="alert" role="alert">
               <div>
@@ -360,7 +372,7 @@ const HomePage: React.FC = () => {
             </div>
           )}
 
-          {data.loading ? (
+          {data.problem === 'not_available' ? null : data.loading ? (
             <p role="status">{t('loading')}</p>
           ) : (
             data.state && (
@@ -421,9 +433,9 @@ const HomePage: React.FC = () => {
                   ) : (
                     <div className="rooms">
                       {rooms.map((room) => (
-                        <section key={room.name} className="room" aria-labelledby={`room-${room.name}`}>
+                        <section key={room.key} className="room" aria-labelledby={`${uid}-room-${room.key}`}>
                           <div className="room-h">
-                            <b id={`room-${room.name}`} dir="auto">
+                            <b id={`${uid}-room-${room.key}`} dir="auto">
                               {roomLabel(t, room.name)}
                             </b>
                             <span>{room.devices.length === 1 ? t('devices_1') : t('devices_n', room.devices.length)}</span>
@@ -594,7 +606,7 @@ const HomePage: React.FC = () => {
           key={open.id}
           device={open}
           devices={devices}
-          rooms={rooms.map((r) => r.name)}
+          rooms={rooms.filter((r) => r.name !== '').map((r) => r.name)}
           roomDevices={openRoom?.devices ?? [open]}
           nowMs={nowMs}
           t={t}

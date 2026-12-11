@@ -7,15 +7,18 @@
 import {
   consumables,
   deviceIsOn,
+  displayName,
   gaugeSensors,
   mmss,
   numberSensors,
   optimisticDevice,
   patchEntity,
   quickAction,
+  rollbackEntity,
   secondsLeft,
   sparkValues,
   stampDevice,
+  withDisplayNames,
 } from '../model';
 import {
   cleanText,
@@ -179,7 +182,7 @@ describe("the Owner's choices (prefsOps)", () => {
     const lead = { ...tcl, name: 'Bedroom TV', room: 'Bedroom', controlEnabled: true };
     const doc = mergeDevices({ version: 1, devices: { 'dev-tcl-tv': { name: 'Bedroom TV', order: 30 } } }, lead, cast);
     expect(doc.devices['dev-tcl-tv'].mergeGroup).toMatch(/^[a-z0-9_-]{1,40}$/);
-    expect(doc.devices['dev-tcl-cast']).toMatchObject({ mergeGroup: doc.devices['dev-tcl-tv'].mergeGroup, name: 'Bedroom TV', room: 'Bedroom', order: 30, controlEnabled: true });
+    expect(doc.devices['dev-tcl-cast']).toMatchObject({ mergeGroup: doc.devices['dev-tcl-tv'].mergeGroup, name: 'Bedroom TV', room: 'Bedroom', order: 30 });
   });
 
   it('splits a merged device', () => {
@@ -217,5 +220,95 @@ describe('texts', () => {
         expect({ key, hebrew: /[֐-׿]/.test(he) }).toEqual({ key, hebrew: true });
       }
     }
+  });
+});
+
+describe('merging never turns control on', () => {
+  const s = makeState({ prefs: { version: 1, devices: { 'dev-tcl-tv': { controlEnabled: true } } } });
+  const tv = device(s, 'dev-tcl-tv');
+  const cast = device(s, 'dev-tcl-cast');
+
+  it('leaves the merged-in device as it was when the lead has control on and it has not', () => {
+    const doc = mergeDevices({ version: 1, devices: { 'dev-tcl-tv': { controlEnabled: true } } }, tv, cast);
+    expect(doc.devices['dev-tcl-tv'].controlEnabled).toBe(true);
+    expect(doc.devices['dev-tcl-cast'].controlEnabled).toBeUndefined();
+  });
+
+  it('keeps an explicit off, and an on, of the merged-in device', () => {
+    const off = mergeDevices(
+      { version: 1, devices: { 'dev-tcl-tv': { controlEnabled: true }, 'dev-tcl-cast': { controlEnabled: false } } },
+      tv,
+      cast,
+    );
+    expect(off.devices['dev-tcl-cast'].controlEnabled).toBe(false);
+    const on = mergeDevices({ version: 1, devices: { 'dev-tcl-cast': { controlEnabled: true } } }, tv, cast);
+    expect(on.devices['dev-tcl-cast'].controlEnabled).toBe(true);
+    expect(on.devices['dev-tcl-tv'].controlEnabled).toBeUndefined();
+  });
+});
+
+describe('rollbackEntity', () => {
+  it('puts back one entity and the countdown, and leaves the rest of the device alone', () => {
+    const before = makeState();
+    const tv = device(before, 'dev-samsung-tv');
+    const now = {
+      ...before,
+      devices: before.devices.map((d) =>
+        d.id !== tv.id
+          ? d
+          : {
+              ...d,
+              entities: d.entities.map((e) =>
+                e.entityId === 'media_player.living_room_samsung'
+                  ? { ...e, attributes: { ...e.attributes, volume_level: 0.9 } }
+                  : e.domain === 'remote'
+                    ? { ...e, state: 'off' } // a live change that arrived meanwhile
+                    : e,
+              ),
+            },
+      ),
+    };
+    const rolled = rollbackEntity(now, tv, 'media_player.living_room_samsung');
+    const after = device(rolled, tv.id);
+    expect(after.entities.find((e) => e.entityId === 'media_player.living_room_samsung')).toEqual(
+      tv.entities.find((e) => e.entityId === 'media_player.living_room_samsung'),
+    );
+    expect(after.entities.find((e) => e.domain === 'remote')?.state).toBe('off');
+  });
+
+  it('returns the same state when the device is gone', () => {
+    const s = makeState();
+    const tv = device(s, 'dev-samsung-tv');
+    const gone = { ...s, devices: s.devices.filter((d) => d.id !== tv.id) };
+    expect(rollbackEntity(gone, tv, 'media_player.living_room_samsung')).toBe(gone);
+  });
+});
+
+describe('displayName', () => {
+  const s = makeState({ prefs: { version: 1, devices: {} } });
+  const heater = device(s, 'dev-switcher');
+
+  it('shows the one controllable entity\'s name when the Owner gave no name', () => {
+    expect(heater.name).toBe('Second floor Switcher Touch');
+    expect(displayName(heater, false)).toBe(entityOf(s, 'switch.water_heater').name);
+    expect(displayName(heater, false)).not.toBe(heater.name);
+  });
+
+  it('keeps the Owner\'s name', () => {
+    expect(displayName(heater, true)).toBe(heater.name);
+  });
+
+  it('keeps the device name when it has several controllable entities or none', () => {
+    const tcl = device(s, 'dev-tcl-tv');
+    expect(displayName(tcl, false)).toBe(tcl.name);
+    const router = device(s, 'dev-router');
+    expect(displayName(router, false)).toBe(router.name);
+  });
+
+  it('renames a whole state except the devices the Owner named', () => {
+    const named = withDisplayNames(s, new Set(['dev-switcher']));
+    expect(device(named, 'dev-switcher').name).toBe(heater.name);
+    const all = withDisplayNames(s, new Set());
+    expect(device(all, 'dev-switcher').name).toBe(entityOf(s, 'switch.water_heater').name);
   });
 });

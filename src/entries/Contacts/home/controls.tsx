@@ -29,7 +29,7 @@ export interface ControlProps {
   /** An action on this entity is in flight */
   busy: boolean;
   /** Runs an action on this entity */
-  run: (action: string, body?: HomeActionBody) => void;
+  run: (action: string, body?: HomeActionBody) => Promise<boolean> | void;
 }
 
 /**
@@ -65,6 +65,11 @@ export const useHistoryValues = (entityId: string | null, hours = 24): number[] 
   return values;
 };
 
+/** Quiet time after the last key press before a slider sends its value */
+export const KEY_COMMIT_MS = 600;
+/** Quiet time after the last thermostat tap before the temperature is sent */
+export const TEMP_COMMIT_MS = 800;
+
 /**
  * A slider that sends its value once, when the Owner lets go (the server allows one action
  * per entity every 2 seconds, so dragging must not send a stream).
@@ -86,20 +91,49 @@ export const CommitRange: React.FC<{
   step: number;
   format: (v: number) => string;
   disabled?: boolean;
-  onCommit: (v: number) => void;
+  /** Sends the value; resolving false means it failed, and the slider goes back */
+  onCommit: (v: number) => Promise<boolean | void> | void;
 }> = ({ label, value, min, max, step, format, disabled, onCommit }) => {
   const [local, setLocal] = useState(value);
   const dragging = useRef(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const latest = useRef({ local, value });
+  latest.current = { local, value };
   useEffect(() => {
     if (!dragging.current) {
       setLocal(value);
     }
   }, [value]);
+  useEffect(
+    () => () => {
+      if (timer.current) {
+        clearTimeout(timer.current);
+      }
+    },
+    [],
+  );
   const commit = (): void => {
-    dragging.current = false;
-    if (local !== value) {
-      onCommit(local);
+    if (timer.current) {
+      clearTimeout(timer.current);
+      timer.current = null;
     }
+    dragging.current = false;
+    const { local: next, value: now } = latest.current;
+    if (disabled || next === now) {
+      return;
+    }
+    void Promise.resolve(onCommit(next)).then((ok) => {
+      if (ok === false) {
+        setLocal(latest.current.value);
+      }
+    });
+  };
+  // Keys move the value one step at a time: wait until the Owner stops, then send once
+  const commitSoon = (): void => {
+    if (timer.current) {
+      clearTimeout(timer.current);
+    }
+    timer.current = setTimeout(commit, KEY_COMMIT_MS);
   };
   return (
     <div className="vol">
@@ -110,13 +144,16 @@ export const CommitRange: React.FC<{
         max={max}
         step={step}
         value={local}
-        disabled={disabled}
+        aria-disabled={disabled || undefined}
         onChange={(e) => {
+          if (disabled) {
+            return;
+          }
           dragging.current = true;
           setLocal(Number(e.target.value));
         }}
         onPointerUp={commit}
-        onKeyUp={commit}
+        onKeyUp={commitSoon}
         onBlur={commit}
       />
       <output>{format(local)}</output>
@@ -430,7 +467,32 @@ export const ClimateControl: React.FC<ControlProps> = ({ entity, t, busy, run })
   const step = numAttr(entity, 'target_temp_step') ?? 1;
   const min = Math.max(16, numAttr(entity, 'min_temp') ?? 16);
   const max = Math.min(30, numAttr(entity, 'max_temp') ?? 30);
-  const set = (next: number): void => run('set_temperature', { temperature: Math.min(max, Math.max(min, next)) });
+  // Taps add up here; the temperature is sent once, after a short quiet time
+  const [target, setTarget] = useState<number | null>(null);
+  const tapTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(
+    () => () => {
+      if (tapTimer.current) {
+        clearTimeout(tapTimer.current);
+      }
+    },
+    [],
+  );
+  const shown = target ?? temp;
+  const nudge = (delta: number): void => {
+    if (shown === undefined) {
+      return;
+    }
+    const next = Math.min(max, Math.max(min, shown + delta));
+    setTarget(next);
+    if (tapTimer.current) {
+      clearTimeout(tapTimer.current);
+    }
+    tapTimer.current = setTimeout(() => {
+      tapTimer.current = null;
+      void Promise.resolve(run('set_temperature', { temperature: next })).then(() => setTarget(null));
+    }, TEMP_COMMIT_MS);
+  };
   return (
     <div className="blk">
       {modes.length > 0 && can(entity, 'set_hvac_mode') && (
@@ -449,13 +511,13 @@ export const ClimateControl: React.FC<ControlProps> = ({ entity, t, busy, run })
         <>
           <h4 style={{ marginTop: 16 }}>{t('temperature')}</h4>
           <div className="fieldrow" style={{ alignItems: 'center' }}>
-            <button type="button" className="round" aria-label={t('lower')} disabled={busy || temp <= min} onClick={() => set(temp - step)}>
+            <button type="button" className="round" aria-label={t('lower')} disabled={busy || (shown ?? temp) <= min} onClick={() => nudge(-step)}>
               −
             </button>
             <output style={{ fontSize: 28, fontWeight: 700, minWidth: 80, textAlign: 'center' }} aria-live="polite">
-              {temp}°
+              {shown}°
             </output>
-            <button type="button" className="round" aria-label={t('raise')} disabled={busy || temp >= max} onClick={() => set(temp + step)}>
+            <button type="button" className="round" aria-label={t('raise')} disabled={busy || (shown ?? temp) >= max} onClick={() => nudge(step)}>
               +
             </button>
             {current !== undefined && <span style={{ color: 'var(--muted)' }}>{current}°</span>}

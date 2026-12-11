@@ -135,8 +135,8 @@ const groupFor = (d: HomeDevice): string =>
   `m-${d.sourceDeviceIds[0].toLowerCase().replace(/[^a-z0-9_-]/g, '')}`.slice(0, 40);
 
 /**
- * Merges `other` into `d`: they share a merge group, and `other` takes `d`'s name, room,
- * order and control, so the merged device looks the way `d` did whichever one leads.
+ * Merges `other` into `d`: they share a merge group, and `other` takes the name, room and
+ * order of `d` (each keeps its own control switch, so a merge never turns control on).
  * @param doc - The document
  * @param d - The device that stays
  * @param other - The device that joins it
@@ -153,7 +153,6 @@ export const mergeDevices = (doc: HomePrefsDoc, d: HomeDevice, other: HomeDevice
     if (lead.order !== undefined) {
       next.order = lead.order;
     }
-    next.controlEnabled = d.controlEnabled;
     return next;
   });
 };

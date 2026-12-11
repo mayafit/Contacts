@@ -399,3 +399,59 @@ export const mmss = (seconds: number): string => {
  */
 export const sparkValues = (points: { at: string; state: string }[]): number[] =>
   points.map((p) => Number(p.state)).filter((n) => Number.isFinite(n));
+
+/**
+ * Puts back one entity, and the countdown, as they were before an action that failed. Other
+ * entities of the device, and live changes that arrived meanwhile, stay as they are.
+ * @param s - The state
+ * @param before - The device as it was before the action
+ * @param entityId - The entity the action ran on
+ * @returns A new state; the same one when the device is gone
+ */
+export const rollbackEntity = (s: HomeStateV2, before: HomeDevice, entityId: string): HomeStateV2 => {
+  const current = s.devices.find((d) => d.id === before.id);
+  const old = before.entities.find((e) => e.entityId === entityId);
+  if (!current || !old) {
+    return s;
+  }
+  return replaceDevice(s, {
+    ...current,
+    autoOff: before.autoOff,
+    entities: current.entities.map((e) => (e.entityId === entityId ? old : e)),
+  });
+};
+
+/** Domains of entities that can be switched or driven (a sensor cannot) */
+const CONTROLLABLE_DOMAINS = new Set(['switch', 'light', 'fan', 'media_player', 'climate', 'vacuum', 'remote', 'cover', 'lock']);
+
+/**
+ * The name a device is shown under. The Owner's name wins. Without one, a device with exactly
+ * one controllable entity is shown under that entity's name (the Home Assistant device name is
+ * often a model name such as "Second floor Switcher Touch").
+ * @param d - The device
+ * @param ownerNamed - Whether the Owner chose the device's name
+ * @returns The name to show
+ */
+export const displayName = (d: HomeDevice, ownerNamed: boolean): string => {
+  if (ownerNamed) {
+    return d.name;
+  }
+  // By kind, not by the actions listed: control may be off, and the name should not change with it
+  const controllable = mainEntities(d).filter((e) => CONTROLLABLE_DOMAINS.has(e.domain));
+  const only = controllable.length === 1 ? controllable[0].name.trim() : '';
+  return only || d.name;
+};
+
+/**
+ * A state whose devices carry their display names.
+ * @param s - The state
+ * @param ownerNamed - Home Assistant device ids the Owner gave a name
+ * @returns A new state
+ */
+export const withDisplayNames = (s: HomeStateV2, ownerNamed: ReadonlySet<string>): HomeStateV2 => {
+  const rename = (d: HomeDevice): HomeDevice => {
+    const name = displayName(d, d.sourceDeviceIds.some((id) => ownerNamed.has(id)));
+    return name === d.name ? d : { ...d, name };
+  };
+  return { ...s, devices: s.devices.map(rename), hiddenDevices: s.hiddenDevices?.map(rename) };
+};

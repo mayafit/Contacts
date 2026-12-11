@@ -24,6 +24,8 @@ export interface LiveHandlers {
   onEntity: (e: LiveEntityEvent) => void;
   /** A `refresh` event, or the stream coming back: fetch /state again */
   onRefresh: () => void;
+  /** False keeps the stream closed (Home is not available to this user) */
+  enabled?: boolean;
 }
 
 /**
@@ -51,8 +53,12 @@ export const useHomeLive = (handlers: LiveHandlers): LiveMode => {
   );
   const ref = useRef(handlers);
   ref.current = handlers;
+  const enabled = handlers.enabled !== false;
 
   useEffect(() => {
+    if (!enabled) {
+      return undefined;
+    }
     if (typeof EventSource === 'undefined') {
       setMode('polling');
       return undefined;
@@ -147,7 +153,7 @@ export const useHomeLive = (handlers: LiveHandlers): LiveMode => {
       document.removeEventListener('visibilitychange', onVisibility);
       close();
     };
-  }, []);
+  }, [enabled]);
 
   return mode;
 };
