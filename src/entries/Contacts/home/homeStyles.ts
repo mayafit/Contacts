@@ -37,12 +37,12 @@ button:focus-visible,input:focus-visible,summary:focus-visible,a:focus-visible{o
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 .wrap{max-width:1180px;margin:0 auto;padding:0 16px}
 /* header */
-.top{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:18px 0 10px}
+.top{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;padding:18px 0 10px}
 .brand{display:flex;align-items:center;gap:12px}
 .orb{width:40px;height:40px;border-radius:14px;background:linear-gradient(135deg,#f59e0b,#ea580c);display:grid;place-items:center;color:#fff;box-shadow:0 6px 16px rgba(234,88,12,.35)}
 h1{font-size:calc(24px * var(--ui-heading,1));margin:0;letter-spacing:-.01em;line-height:1.1}
 .date{font-size:calc(13px * var(--ui-small,1));color:var(--muted)}
-.tools{display:flex;gap:8px}
+.tools{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0}
 .ibtn{min-width:44px;height:44px;border-radius:14px;border:1px solid var(--line);background:var(--card);display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:0 12px;font-weight:600;font-size:calc(14px * var(--ui-body,1));transition:transform .15s,background .2s}
 .ibtn:active{transform:scale(.94)}
 /* ask */

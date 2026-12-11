@@ -426,7 +426,7 @@ const HomePage: React.FC = () => {
                             <b id={`room-${room.name}`} dir="auto">
                               {roomLabel(t, room.name)}
                             </b>
-                            <span>{t('devices_n', room.devices.length)}</span>
+                            <span>{room.devices.length === 1 ? t('devices_1') : t('devices_n', room.devices.length)}</span>
                           </div>
                           <div className="tiles">
                             {room.devices.map((d) => (

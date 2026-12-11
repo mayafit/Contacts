@@ -279,6 +279,17 @@ const DeviceSheet: React.FC<SheetProps> = (props) => {
     ringTotal.current = left;
   }
 
+  // Esc closes the sheet wherever focus is (a re-rendered button can drop focus to the body)
+  useEffect(() => {
+    const onDocKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') {
+        onClose();
+      }
+    };
+    document.addEventListener('keydown', onDocKey);
+    return () => document.removeEventListener('keydown', onDocKey);
+  }, [onClose]);
+
   // Focus goes into the sheet, stays in it, and returns to the opener on close
   useEffect(() => {
     closeBtn.current?.focus();
@@ -290,11 +301,6 @@ const DeviceSheet: React.FC<SheetProps> = (props) => {
   }, [opener]);
 
   const onKeyDown = (e: React.KeyboardEvent): void => {
-    if (e.key === 'Escape') {
-      e.stopPropagation();
-      onClose();
-      return;
-    }
     if (e.key !== 'Tab' || !dialog.current) {
       return;
     }

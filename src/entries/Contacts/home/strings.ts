@@ -67,6 +67,7 @@ const L = {
   load_error: ['Could not load the devices.', 'לא ניתן לטעון את המכשירים.'],
   other_room: ['Other', 'אחר'],
   devices_n: ['{0} devices', '{0} מכשירים'],
+  devices_1: ['1 device', 'מכשיר אחד'],
   /* whole-home strip */
   w_weather: ['Weather', 'מזג אוויר'],
   w_sunset: ['Sunset', 'שקיעה'],
