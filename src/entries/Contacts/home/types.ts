@@ -26,6 +26,8 @@ export interface HomeEntity {
   attributes: Record<string, unknown>;
   /** Path under /api/home/v2/ for artwork, never a Home Assistant link */
   picture?: string | null;
+  /** A Dreame vacuum's sensors and map camera: the integration's key (cleaning_progress, map); absent elsewhere */
+  key?: string | null;
 }
 
 /** Countdown to the automatic switch-off of a Switcher device (only while it is on) */

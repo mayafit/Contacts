@@ -13,7 +13,6 @@ import {
   MediaControl,
   RemoteControl,
   SwitchControl,
-  VacuumControl,
   useHistoryValues,
 } from './controls';
 import {
@@ -26,6 +25,8 @@ import {
 } from './model';
 import { Gauge, Icon, Sparkline, inkColor } from './parts';
 import { readingText } from './Tile';
+import { VacuumPanel } from './VacuumPanel';
+import { isPanelEntity } from './vacuum';
 import {
   hideDevice,
   mergeDevices,
@@ -321,13 +322,17 @@ const DeviceSheet: React.FC<SheetProps> = (props) => {
   };
 
   const main = mainEntities(device);
-  const details = detailEntities(device);
+  const details = detailEntities(device).filter((e) => !isPanelEntity(device, e));
   const power = main.find(
     (e) => e.domain === 'sensor' && (e.attributes.device_class === 'power' || e.attributes.unit_of_measurement === 'W'),
   );
   const powerValues = useHistoryValues(isTimerSwitch(device) && power ? power.entityId : null);
-  const gauges = gaugeSensors(device);
-  const numbers = numberSensors(device).filter((e) => !(isTimerSwitch(device) && e.entityId === power?.entityId)).slice(0, 4);
+  // A vacuum's listed sensors belong to its panel, not to the generic readings
+  const gauges = gaugeSensors(device).filter(({ entity }) => !isPanelEntity(device, entity));
+  const numbers = numberSensors(device)
+    .filter((e) => !isPanelEntity(device, e))
+    .filter((e) => !(isTimerSwitch(device) && e.entityId === power?.entityId))
+    .slice(0, 4);
   const busy = (e: HomeEntity): boolean => pending.has(e.entityId);
   const run = (e: HomeEntity) => (action: string, body?: HomeActionBody) => onAct(device, e, action, body);
   const sub = [roomLabel(t, device.room), [device.manufacturer, device.model].filter(Boolean).join(' ')].filter(Boolean).join(' · ');
@@ -373,7 +378,7 @@ const DeviceSheet: React.FC<SheetProps> = (props) => {
             case 'climate':
               return <ClimateControl key={e.entityId} {...common} />;
             case 'vacuum':
-              return <VacuumControl key={e.entityId} {...common} />;
+              return <VacuumPanel key={e.entityId} {...common} />;
             default:
               return null;
           }

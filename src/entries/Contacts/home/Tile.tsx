@@ -22,6 +22,7 @@ import {
 } from './model';
 import { Icon, inkColor, Ring } from './parts';
 import { hvacLabel, type Translate } from './strings';
+import { tileFacts } from './vacuum';
 import type { HomeDevice, HomeEntity } from './types';
 
 /**
@@ -104,7 +105,19 @@ export const tileStatus = (t: Translate, d: HomeDevice, nowMs: number): string =
       return temp !== undefined ? t('s_hvac', hvacLabel(t, e.state), temp) : hvacLabel(t, e.state);
     }
     case 'vacuum': {
-      const battery = Math.round(numAttr(e, 'battery_level') ?? 0);
+      const facts = tileFacts(d);
+      if (facts.kind === 'error') {
+        return facts.error ? t('v_t_error', facts.error) : t('v_error');
+      }
+      if (facts.kind === 'cleaning') {
+        if (facts.percent !== undefined) {
+          return facts.room ? t('v_t_clean_pr', facts.percent, facts.room) : t('v_t_clean_p', facts.percent);
+        }
+        if (facts.room) {
+          return t('v_t_clean_r', facts.room);
+        }
+      }
+      const battery = Math.round(facts.kind === 'plain' ? (facts.battery ?? numAttr(e, 'battery_level') ?? 0) : (numAttr(e, 'battery_level') ?? 0));
       const key = (
         { docked: 'v_docked', cleaning: 'v_cleaning', returning: 'v_returning', paused: 'v_paused', idle: 'v_idle' } as const
       )[e.state as 'docked'];

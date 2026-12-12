@@ -408,7 +408,10 @@ describe('live updates', () => {
     expect(screen.getByText('Live')).toBeInTheDocument();
     const calls = client.homeState.mock.calls.length;
     act(() => stream().emit('entity', { deviceId: 'dev-vacuum', entityId: 'vacuum.dreame_x50', state: 'cleaning', available: true, attributes: { battery_level: 80 } }));
-    expect(within(tile('dev-vacuum')).getByText('Cleaning · 80%')).toBeInTheDocument();
+    // The tile now says where it is and how far it got, not the battery (story 23.22): the room sensor is there, the progress is not yet
+    expect(within(tile('dev-vacuum')).getByText('Cleaning · מסדרון')).toBeInTheDocument();
+    act(() => stream().emit('entity', { deviceId: 'dev-vacuum', entityId: 'sensor.dreame_x50_cleaning_progress', state: '42', available: true, attributes: { unit_of_measurement: '%' } }));
+    expect(within(tile('dev-vacuum')).getByText('Cleaning · 42% · מסדרון')).toBeInTheDocument();
     expect(client.homeState.mock.calls.length).toBe(calls);
   });
 

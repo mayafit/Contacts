@@ -23,7 +23,7 @@ const MEDIA_ACTIONS = [
  * @param {string} entityId Home Assistant entity id
  * @param {string} name Display name
  * @param {string} state Home Assistant state
- * @param {object} [extra] attributes, category, picture, lastChangedMinutesAgo, platform
+ * @param {object} [extra] attributes, category, picture, lastChangedMinutesAgo, platform, key (a Dreame sensor's or map's key)
  * @returns {object} Raw entity
  */
 const entity = (entityId, name, state, extra = {}) => ({
@@ -35,8 +35,35 @@ const entity = (entityId, name, state, extra = {}) => ({
   attributes: extra.attributes || {},
   picture: extra.picture || null,
   platform: extra.platform || null,
+  key: extra.key || null,
   lastChangedMinutesAgo: extra.ago === undefined ? 60 : extra.ago,
 });
+
+/** The vacuum's listed sensors: [key, state, attributes] as the Owner's device reports them when docked */
+const VACUUM_SENSORS = [
+  ['status', 'sleeping'],
+  ['task_status', 'completed'],
+  ['error', 'no_error'],
+  ['battery_level', '100', { unit_of_measurement: '%', device_class: 'battery' }],
+  ['charging_status', 'charging_completed'],
+  ['current_room', 'מסדרון'],
+  ['cleaning_progress', 'unavailable', { unit_of_measurement: '%' }],
+  ['cleaning_time', '0', { unit_of_measurement: 'min' }],
+  ['cleaned_area', '0', { unit_of_measurement: 'm²' }],
+  ['drying_progress', 'unavailable', { unit_of_measurement: '%' }],
+  ['drying_left', 'unavailable', { unit_of_measurement: 'min' }],
+  ['clean_water_tank_status', 'installed'],
+  ['dirty_water_tank_status', 'installed'],
+  ['detergent_status', 'installed'],
+  ['dust_bag_status', 'installed'],
+  ['auto_empty_status', 'idle'],
+  ['mop_pad', 'installed'],
+  ['self_wash_base_status', 'idle'],
+  ['drainage_status', 'idle'],
+  ['station_drainage_status', 'idle'],
+  ['hot_water_status', 'enabled'],
+  ['charging_state', 'on'],
+];
 
 /** The Home Assistant devices, with the area each one is in (or none) */
 const RAW_DEVICES = () => [
@@ -182,10 +209,52 @@ const RAW_DEVICES = () => [
     area: 'Whole home',
     manufacturer: 'Dreame',
     model: 'X50 Ultra',
+    // The Owner's Dreame X50 Ultra Complete as the server passes it (read 2026-12-12): the vacuum, the listed
+    // read-only sensors and the live map; the other ~240 entities of the device are dropped by the server
     entities: [
       entity('vacuum.dreame_x50', 'Dreame X50', 'docked', {
         platform: 'dreame_vacuum',
-        attributes: { battery_level: 100, status: 'Charging' },
+        attributes: {
+          status: 'sleeping',
+          error: 'No error',
+          has_error: false,
+          current_segment: 4,
+          segment_cleaning: false,
+          zone_cleaning: false,
+          washing: false,
+          drying: false,
+          returning_to_wash: false,
+          low_water_warning: 'No warning',
+          cleaning_mode: 'Sweeping and mopping',
+          suction_level: 'Strong',
+          mop_pad: true,
+          mop_pad_humidity: 'Wet',
+          cleaning_time: 0,
+          cleaned_area: 0,
+          cleaning_sequence: [2, 5, 4, 7, 9, 10],
+          selected_map: 'קומה 1',
+          rooms: [
+            { id: 2, name: 'ממד', icon: 'mdi:home-outline' },
+            { id: 3, name: 'Room 3' },
+            { id: 4, name: 'מסדרון' },
+            { id: 5, name: 'Kitchen', icon: 'mdi:chef-hat' },
+            { id: 7, name: 'כניסה' },
+            { id: 9, name: 'Dining Room' },
+            { id: 10, name: 'Living Room', icon: 'mdi:sofa-outline' },
+          ],
+        },
+      }),
+      ...VACUUM_SENSORS.map(([key, state, attributes]) =>
+        entity(`${key === 'charging_state' ? 'binary_sensor' : 'sensor'}.dreame_x50_${key}`, key, state, {
+          platform: 'dreame_vacuum',
+          key,
+          attributes: attributes || {},
+        }),
+      ),
+      entity('camera.dreame_x50_map', 'Map', 'idle', {
+        platform: 'dreame_vacuum',
+        key: 'map',
+        picture: '/api/home/v2/entities/camera.dreame_x50_map/image',
       }),
     ],
   },
@@ -205,13 +274,13 @@ const actionsFor = (e) => {
     case 'climate':
       return ['turn_on', 'turn_off', 'set_hvac_mode', 'set_temperature'];
     case 'vacuum':
-      return ['start', 'pause', 'stop', 'return_to_base', 'locate'];
+      return ['start', 'pause', 'stop', 'return_to_base', 'locate', ...(e.platform === 'dreame_vacuum' ? ['clean_segment'] : [])];
     default:
       return [];
   }
 };
 
-const RANK = ['climate', 'vacuum', 'media_player', 'light', 'fan', 'switch', 'remote', 'sensor', 'binary_sensor'];
+const RANK = ['climate', 'vacuum', 'media_player', 'light', 'fan', 'switch', 'remote', 'camera', 'sensor', 'binary_sensor'];
 
 /**
  * Builds the /state answer from the raw devices and the Owner's choices.
@@ -261,6 +330,7 @@ function buildState(raw, prefs, now, includeHidden, autoOffEnds = {}) {
             actions,
             attributes: e.attributes,
             picture: e.picture,
+            ...(e.key ? { key: e.key } : {}),
           };
         });
       const primary = entities.find((x) => !x.category);
