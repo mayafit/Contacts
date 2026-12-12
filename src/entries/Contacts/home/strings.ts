@@ -204,6 +204,8 @@ const L = {
   v_t_clean_p: ['Cleaning · {0}%', 'מנקה · {0}%'],
   v_t_clean_r: ['Cleaning · {0}', 'מנקה · {0}'],
   v_t_error: ['Error: {0}', 'שגיאה: {0}'],
+  vs_segment_cleaning: ['Cleaning rooms', 'מנקה חדרים'],
+  vs_zone_cleaning: ['Cleaning a zone', 'מנקה אזור'],
   vs_installed: ['Installed', 'מותקן'],
   vs_not_installed: ['Not installed', 'לא מותקן'],
   vs_idle: ['Idle', 'במנוחה'],
@@ -382,7 +384,7 @@ export const conditionLabel = (t: Translate, condition: string): string => {
 };
 
 /** Vacuum and base-station values that have a text (the key is the value in lower case with underscores) */
-const VAC_VALUES = new Set(['installed', 'not_installed', 'idle', 'enabled', 'disabled', 'completed', 'charging', 'charging_completed', 'not_charging', 'no_error', 'sleeping', 'paused', 'cleaning', 'returning', 'docked', 'washing', 'drying', 'emptying', 'standby', 'full', 'low', 'error', 'on', 'off', 'wet', 'moist', 'slightly_dry', 'quiet', 'standard', 'strong', 'turbo', 'sweeping', 'mopping', 'sweeping_and_mopping', 'no_warning']);
+const VAC_VALUES = new Set(['segment_cleaning', 'zone_cleaning', 'installed', 'not_installed', 'idle', 'enabled', 'disabled', 'completed', 'charging', 'charging_completed', 'not_charging', 'no_error', 'sleeping', 'paused', 'cleaning', 'returning', 'docked', 'washing', 'drying', 'emptying', 'standby', 'full', 'low', 'error', 'on', 'off', 'wet', 'moist', 'slightly_dry', 'quiet', 'standard', 'strong', 'turbo', 'sweeping', 'mopping', 'sweeping_and_mopping', 'no_warning']);
 
 /**
  * Text of a vacuum or base-station value ("Not installed", "charging_completed").
