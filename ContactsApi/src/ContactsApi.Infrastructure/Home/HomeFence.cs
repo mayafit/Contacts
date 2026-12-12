@@ -300,7 +300,7 @@ public sealed partial class HomeFence
             case ("vacuum", "clean_segment"):
                 var reported = SegmentIds(e.State.Attributes);
                 var segments = body.IntList("segments", int.MinValue, int.MaxValue, 1, MaxSegments) ?? throw Refuse(e.EntityId, action, "segments are required");
-                data["segments"] = segments.All(reported.Contains) ? segments : throw Refuse(e.EntityId, action, "a segment is not one the vacuum reports");
+                data["segments"] = segments.Distinct().Count() == segments.Count && segments.All(reported.Contains) ? segments : throw Refuse(e.EntityId, action, "a segment is repeated or is not one the vacuum reports");
                 return new HomeServiceCall(DreamePlatform, "vacuum_clean_segment", data);
             default:
                 return Done(e, action, body, data);

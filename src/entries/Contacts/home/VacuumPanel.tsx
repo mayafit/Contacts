@@ -58,6 +58,10 @@ const MapImage: React.FC<{ entity: ControlProps['entity']; live: boolean; t: Tra
     return () => window.clearInterval(id);
   }, [every]);
   const src = backendApiClient.homeImageUrl(entity.picture, `${entity.lastChanged ?? ''}-${tick}`);
+  // A new address (the next refresh) deserves a new try after a failed load
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
   if (!src) {
     return null;
   }
@@ -144,7 +148,7 @@ const Header: React.FC<{ v: VacuumView; t: Translate }> = ({ v, t }) => {
             <dt>{t('v_mode')}</dt>
             <dd>
               {mode.map((m, i) => (
-                <React.Fragment key={m}>
+                <React.Fragment key={`${i}-${m}`}>
                   {i > 0 && ' · '}
                   <Value t={t} value={m} />
                 </React.Fragment>
@@ -293,6 +297,7 @@ const RoomsBlock: React.FC<ControlProps> = ({ entity, t, busy, run }) => {
                     </i>
                   )}
                   <span dir="auto">{r.name}</span>
+                  {index >= 0 && <span className="sr-only">{t('v_picked', index + 1)}</span>}
                 </button>
               );
             })}

@@ -7,6 +7,7 @@
  */
 
 import { consumables, deviceIsOn, deviceUnavailable, isTimerSwitch, primaryEntity } from './model';
+import { NO_ERROR } from './vacuum';
 import type { HomeActivityEntry, HomeDevice, HomeStateV2 } from './types';
 
 /** A device unavailable for longer than this needs attention */
@@ -152,7 +153,7 @@ export const homeAttention = (facts: HomeFacts): AttentionItem[] => {
         continue;
       }
       const err = typeof e.attributes.error === 'string' ? e.attributes.error.trim() : '';
-      const hasError = e.state === 'error' || (err !== '' && !/^(none|no error|ok|0)$/i.test(err));
+      const hasError = e.state === 'error' || (err !== '' && !NO_ERROR.test(err.toLowerCase().replace(/[\s-]+/g, '_')));
       if (hasError) {
         items.push({
           id: `vacuum:${e.entityId}`,

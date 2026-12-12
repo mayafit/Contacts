@@ -61,6 +61,27 @@ public class HomeImageCacheTests
     }
 
     [Fact]
+    public async Task The_cap_is_hard_the_oldest_entry_goes_when_all_are_fresh()
+    {
+        var clock = new Clock();
+        var cache = new HomeImageCache(clock);
+        var fetches = 0;
+        Task<HaImage?> Fetch() { Interlocked.Increment(ref fetches); return Task.FromResult<HaImage?>(Picture); }
+
+        for (var i = 0; i < 17; i++)
+        {
+            await cache.GetOrFetchAsync("camera." + i, Fetch, default);
+            clock.Now = clock.Now.AddMilliseconds(10);
+        }
+
+        Assert.Equal(17, fetches);
+        await cache.GetOrFetchAsync("camera.16", Fetch, default);
+        Assert.Equal(17, fetches);
+        await cache.GetOrFetchAsync("camera.0", Fetch, default);
+        Assert.Equal(18, fetches);
+    }
+
+    [Fact]
     public async Task A_cancelled_caller_does_not_cancel_the_shared_fetch()
     {
         var cache = new HomeImageCache(new Clock());

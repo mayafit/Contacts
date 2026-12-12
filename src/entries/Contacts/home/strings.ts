@@ -165,6 +165,7 @@ const L = {
   v_dock: ['Return to dock', 'חזרה לעגינה'],
   status: ['Status', 'מצב'],
   v_charging: ['Charging', 'טעינה'],
+  v_picked: ['picked number {0}', 'נבחר מספר {0}'],
   v_mode: ['Mode', 'מצב ניקוי'],
   v_progress: ['Cleaning progress', 'התקדמות הניקוי'],
   v_area: ['Cleaned area', 'שטח שנוקה'],

@@ -157,6 +157,11 @@ public sealed class HomeSnapshot
             .GroupBy(e => e.DeviceId!, StringComparer.Ordinal)
             .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.Ordinal);
 
+        // A Dreame device is curated even when its vacuum entity is disabled or hidden (its ~255 entities must not be sent)
+        var dreameVacuums = raw.Entities.Where(e => e.DeviceId != null).GroupBy(e => e.DeviceId!, StringComparer.Ordinal)
+            .Select(g => (Device: g.Key, Vacuum: HomeDreame.VacuumOf(g)))
+            .Where(x => x.Vacuum != null).ToDictionary(x => x.Device, x => x.Vacuum!, StringComparer.Ordinal);
+
         var built = new List<(HaRawDevice Raw, HomePrefsEntry Pref, string Room, List<HaRawEntity> Entities)>();
         foreach (var (id, entities) in byDevice)
         {
@@ -166,7 +171,7 @@ public sealed class HomeSnapshot
                 entities.RemoveAll(e => Domain(e.EntityId) == "camera");
             }
 
-            if (HomeDreame.VacuumOf(entities) is { } dreame)
+            if (dreameVacuums.TryGetValue(id, out var dreame))
             {
                 // A Dreame device has ~260 entities: keep the vacuum, the listed readings and the live map only
                 var kept = HomeDreame.Curate(entities, dreame).Select(k => k.EntityId).ToHashSet(StringComparer.Ordinal);
@@ -228,7 +233,7 @@ public sealed class HomeSnapshot
         {
             var control = m.Pref.ControlEnabled ?? m.Entities.Any(e => legacy.Contains(e.EntityId));
             var name = DeviceName(m.Raw, m.Pref);
-            var dreame = HomeDreame.VacuumOf(m.Entities);
+            var dreame = HomeDreame.VacuumOf(raw.Entities.Where(x => x.DeviceId == m.Raw.Id));
             entities.AddRange(m.Entities.Select(e => ToEntity(raw, e, name, m.Raw.Id, control, dreame == null ? null : HomeDreame.KeyOf(e, dreame))));
         }
 

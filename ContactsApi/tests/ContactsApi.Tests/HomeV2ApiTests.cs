@@ -742,7 +742,8 @@ public class HomeV2EndpointTests
         var first = await rig.Host.SendAsync(HttpMethod.Get, MapUrl, appHeaders: false);
         Assert.Equal(HttpStatusCode.OK, first.StatusCode);
         Assert.Equal(Png, await first.Content.ReadAsByteArrayAsync());
-        Assert.Equal(TimeSpan.FromSeconds(15), first.Headers.CacheControl!.MaxAge);
+        Assert.True(first.Headers.CacheControl!.Private);
+        Assert.Equal(TimeSpan.FromSeconds(15), first.Headers.CacheControl.MaxAge);
         Assert.Equal("nosniff", first.Headers.GetValues("X-Content-Type-Options").Single());
         Assert.DoesNotContain("MAPTOKEN", string.Join(";", first.Headers.Select(h => string.Join(",", h.Value))));
 

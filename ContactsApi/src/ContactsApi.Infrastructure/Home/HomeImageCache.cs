@@ -41,6 +41,12 @@ public sealed class HomeImageCache
                     {
                         _entries.Remove(stale);
                     }
+
+                    // Still full of fresh entries: the cap is hard, so the oldest goes
+                    while (_entries.Count >= MaxEntries)
+                    {
+                        _entries.Remove(_entries.MinBy(kv => kv.Value.At).Key);
+                    }
                 }
 
                 entry = (now, Task.Run(fetch));

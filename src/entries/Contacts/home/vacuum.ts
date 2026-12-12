@@ -73,7 +73,7 @@ export interface VacuumView {
   map: HomeEntity | undefined;
 }
 
-const NO_ERROR = /^(none|no[ _]?error|ok|0)$/i;
+export const NO_ERROR = /^(none|no[ _]?error|ok|0)$/i;
 const BAD =
   /\b(?:not installed|missing|errors?|faults?|full|empty|low|lack|lacking|blocked|stuck|abnormal|alarm|failed?|warning)\b/i;
 

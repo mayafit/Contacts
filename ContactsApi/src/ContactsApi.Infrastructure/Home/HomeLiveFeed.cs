@@ -493,7 +493,8 @@ public sealed class HomeLiveFeed : IAsyncDisposable
 
         var (device, entity) = visible;
         var attributes = HomeAttributes.Filter(entity.Domain, live.State, live.Attributes);
-        var picture = live.Attributes.TryGetValue("entity_picture", out var p) && p.ValueKind == JsonValueKind.String
+        var picture = (entity.Domain != "camera" || (entity.Platform == HomeFence.DreamePlatform && entity.TranslationKey == HomeDreame.MapKey))
+            && live.Attributes.TryGetValue("entity_picture", out var p) && p.ValueKind == JsonValueKind.String
             && HomeImagePath.For(entityId, p.GetString()) != null
             ? $"/api/home/v2/entities/{entityId}/image"
             : null;

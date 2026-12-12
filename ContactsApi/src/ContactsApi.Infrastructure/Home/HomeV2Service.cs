@@ -242,7 +242,9 @@ public class HomeV2Service
     {
         // A hidden device is listed only so it can be shown again: never controllable
         IReadOnlyList<string> actions = readOnly ? Array.Empty<string>() : HomeFence.AllowedActions(e);
-        var picture = e.State.Attributes.TryGetValue("entity_picture", out var p) && p.ValueKind == JsonValueKind.String
+        // A camera is served only as a Dreame live map (anything else is a 404), so no other camera gets a picture link
+        var picture = (e.Domain != "camera" || (e.Platform == HomeFence.DreamePlatform && e.TranslationKey == HomeDreame.MapKey))
+            && e.State.Attributes.TryGetValue("entity_picture", out var p) && p.ValueKind == JsonValueKind.String
             && HomeImagePath.For(e.EntityId, p.GetString()) != null
             ? $"/api/home/v2/entities/{e.EntityId}/image"
             : null;

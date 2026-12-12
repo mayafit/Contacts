@@ -144,6 +144,14 @@ describe('VacuumPanel', () => {
     );
   });
 
+  it('says the pick order in words for assistive technology', () => {
+    mount(device());
+    const rooms = screen.getByTestId('vacuum-rooms');
+    fireEvent.click(within(rooms).getByRole('button', { name: /Kitchen/ }));
+    fireEvent.click(within(rooms).getByRole('button', { name: /Living Room/ }));
+    expect(within(rooms).getByRole('button', { name: /Living Room.*picked number 2/ })).toBeInTheDocument();
+  });
+
   it('shows no rooms block and no buttons for a read-only vacuum', () => {
     const d = device();
     d.entities = d.entities.map((e) =>
@@ -207,6 +215,17 @@ describe('VacuumPanel', () => {
       mount(device());
       fireEvent.error(screen.getByTestId('vacuum-map'));
       expect(screen.getByText('The map is not available.')).toBeInTheDocument();
+    });
+
+    it('tries again at the next refresh after a failed load', () => {
+      mount(device({}, {}, 'cleaning'));
+      fireEvent.error(screen.getByTestId('vacuum-map'));
+      expect(screen.queryByTestId('vacuum-map')).toBeNull();
+      act(() => {
+        jest.advanceTimersByTime(15000);
+      });
+      expect(screen.getByTestId('vacuum-map')).toBeInTheDocument();
+      expect(screen.queryByText('The map is not available.')).toBeNull();
     });
   });
 });

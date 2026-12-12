@@ -80,8 +80,8 @@ public static class HomeDreame
     /// <summary>
     /// The rooms of the selected map. <c>rooms</c> is a map of floor name to a list of
     /// <c>{ "id": n, "name": ... }</c> (or a plain list of them); <c>segments</c> is read the same way.
-    /// When <c>selected_map</c> names a floor, only that floor's rooms count (a segment id of another
-    /// floor is not one the vacuum can clean now); without it every floor's rooms do.
+    /// With several floors only the one <c>selected_map</c> names counts (a segment id of another
+    /// floor is not one the vacuum can clean now) and an unknown or missing selection gives no rooms; a single floor is used as is.
     /// </summary>
     /// <param name="attrs">The vacuum's attributes as Home Assistant reports them</param>
     public static IReadOnlyList<HomeVacuumRoom> Rooms(IReadOnlyDictionary<string, JsonElement> attrs)
@@ -96,9 +96,23 @@ public static class HomeDreame
                 continue;
             }
 
-            IEnumerable<JsonElement> lists = v.ValueKind == JsonValueKind.Object
-                ? v.EnumerateObject().Where(p => selected == null || !HasFloor(v, selected) || p.Name == selected).Select(p => p.Value)
-                : new[] { v };
+            IEnumerable<JsonElement> lists;
+            if (v.ValueKind == JsonValueKind.Object)
+            {
+                // Segment ids repeat across maps: with several floors, only the selected one counts, and none when it is unknown
+                var floors = v.EnumerateObject().Where(p => p.Value.ValueKind == JsonValueKind.Array).ToList();
+                if (floors.Count > 1 && (selected == null || !HasFloor(v, selected)))
+                {
+                    continue;
+                }
+
+                lists = floors.Where(p => floors.Count == 1 || p.Name == selected).Select(p => p.Value);
+            }
+            else
+            {
+                lists = new[] { v };
+            }
+
             foreach (var list in lists.Where(l => l.ValueKind == JsonValueKind.Array))
             {
                 foreach (var item in list.EnumerateArray())
@@ -125,7 +139,7 @@ public static class HomeDreame
         }
 
         var t = v.GetString()!.Trim();
-        return t.Length == 0 || t.Any(char.IsControl) ? null : t.Length > MaxNameLength ? t[..MaxNameLength] : t;
+        return t.Length == 0 || t.Any(c => char.IsControl(c) || char.GetUnicodeCategory(c) == System.Globalization.UnicodeCategory.Format) ? null : t.Length > MaxNameLength ? t[..MaxNameLength] : t;
     }
 
     private static bool IsKept(HaRawEntity e, HaRawEntity vacuum)
