@@ -177,13 +177,13 @@ public sealed class HomeFixture
     }
 
     public void Entity(string entityId, string platform, string? device, string state = "off", object? attributes = null, string? category = null,
-        bool disabled = false, bool hidden = false, string? name = null, string? area = null, DateTimeOffset? changed = null)
+        bool disabled = false, bool hidden = false, string? name = null, string? area = null, DateTimeOffset? changed = null, string? key = null)
     {
         _entities.Add(new Dictionary<string, object?>
         {
             ["entity_id"] = entityId, ["platform"] = platform, ["device_id"] = device, ["area_id"] = area, ["entity_category"] = category,
             ["disabled_by"] = disabled ? "integration" : null, ["hidden_by"] = hidden ? "user" : null, ["name"] = name,
-            ["original_name"] = null, ["unique_id"] = "uid-" + entityId
+            ["original_name"] = null, ["unique_id"] = "uid-" + entityId, ["translation_key"] = key
         });
         _states.Add(new Dictionary<string, object?>
         {
@@ -248,6 +248,15 @@ public sealed class HomeFixture
         });
         Entity("camera.robot_map", "dreame_vacuum", Vacuum, "idle", new { entity_picture = "/api/camera_proxy/camera.robot_map?token=MAPTOKEN" });
         Entity("switch.robot_child_lock", "dreame_vacuum", Vacuum, "off", category: "config");
+        // The rest of a Dreame device (the real one has ~260): the tab keeps only the listed readings and the live map
+        Entity("sensor.robot_cleaning_progress", "dreame_vacuum", Vacuum, "42", new { unit_of_measurement = "%" });
+        Entity("sensor.robot_dust_bag_status", "dreame_vacuum", Vacuum, "installed", key: "dust_bag_status");
+        Entity("sensor.robot_filter_left", "dreame_vacuum", Vacuum, "80", new { unit_of_measurement = "%" });
+        Entity("camera.robot_map_1", "dreame_vacuum", Vacuum, "idle", new { entity_picture = "/api/camera_proxy/camera.robot_map_1?token=SAVED" }, key: "map_1");
+        Entity("switch.robot_carpet_boost", "dreame_vacuum", Vacuum, "on");
+        Entity("button.robot_empty_dustbin", "dreame_vacuum", Vacuum, "unknown");
+        Entity("select.robot_suction_level", "dreame_vacuum", Vacuum, "strong");
+        Entity("number.robot_volume", "dreame_vacuum", Vacuum, "60");
 
         Device(Light, "Hall light", "living_room");
         Entity("light.hall", "hue", Light, "on", new { brightness = 120, supported_color_modes = new[] { "rgb", "color_temp" }, color_mode = "rgb" });

@@ -174,7 +174,7 @@ public class HomeV2Controller : HomeControllerBase
         RunResult(async owner =>
         {
             var image = await _home.GetImageAsync(owner, entityId, HttpContext.RequestAborted);
-            Response.Headers.CacheControl = "private, max-age=60";
+            Response.Headers.CacheControl = $"private, max-age={image.MaxAgeSeconds}";
             Response.Headers.XContentTypeOptions = "nosniff";
             Response.Headers.ContentSecurityPolicy = "default-src 'none'; sandbox";
             return File(image.Bytes, image.ContentType);

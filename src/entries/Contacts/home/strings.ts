@@ -164,6 +164,84 @@ const L = {
   v_start: ['Start', 'התחלה'],
   v_dock: ['Return to dock', 'חזרה לעגינה'],
   status: ['Status', 'מצב'],
+  v_charging: ['Charging', 'טעינה'],
+  v_picked: ['picked number {0}', 'נבחר מספר {0}'],
+  v_mode: ['Mode', 'מצב ניקוי'],
+  v_progress: ['Cleaning progress', 'התקדמות הניקוי'],
+  v_area: ['Cleaned area', 'שטח שנוקה'],
+  v_time: ['Cleaning time', 'זמן ניקוי'],
+  v_min: ['{0} min', '{0} דק׳'],
+  v_washing: ['Washing the mop', 'שוטף את המטלית'],
+  v_drying: ['Drying the mop', 'מייבש את המטלית'],
+  v_dry_left: ['{0} min left', 'נותרו {0} דק׳'],
+  v_ret_wash: ['Returning to wash', 'חוזר לשטיפה'],
+  v_ret_dock: ['Returning to the dock', 'חוזר לעגינה'],
+  v_base_h: ['Base station', 'תחנת בסיס'],
+  v_clean_tank: ['Clean water tank', 'מיכל מים נקיים'],
+  v_dirty_tank: ['Dirty water tank', 'מיכל מים מלוכלכים'],
+  v_detergent: ['Detergent', 'חומר ניקוי'],
+  v_dust_bag: ['Dust bag', 'שקית אבק'],
+  v_auto_empty: ['Auto-empty', 'ריקון אוטומטי'],
+  v_mop_pad: ['Mop pad', 'מטלית'],
+  v_wash_base: ['Self-wash base', 'בסיס שטיפה עצמית'],
+  v_drainage: ['Drainage', 'ניקוז'],
+  v_station_drainage: ['Station drainage', 'ניקוז התחנה'],
+  v_hot_water: ['Hot water', 'מים חמים'],
+  v_water_warning: ['Water warning', 'אזהרת מים'],
+  v_tone_ok: ['OK', 'תקין'],
+  v_tone_warn: ['Needs attention', 'דורש תשומת לב'],
+  v_rooms_h: ['Rooms to clean', 'חדרים לניקוי'],
+  v_map_name: ['Map: {0}', 'מפה: {0}'],
+  v_no_rooms: ['The vacuum reports no rooms.', 'השואב לא מדווח על חדרים.'],
+  v_clean_one: ['Clean 1 room', 'ניקוי חדר אחד'],
+  v_clean_n: ['Clean {0} rooms', 'ניקוי {0} חדרים'],
+  v_order_hint: ['Rooms are cleaned in the order you tap them.', 'החדרים מנוקים לפי סדר הבחירה.'],
+  v_start_all: ['Start whole home', 'ניקוי כל הבית'],
+  v_locate: ['Locate', 'איתור'],
+  v_map_h: ['Map', 'מפה'],
+  v_map_alt: ['Map of the home, drawn by the vacuum', 'מפת הבית כפי שהשואב מצייר אותה'],
+  v_map_fail: ['The map is not available.', 'המפה אינה זמינה.'],
+  v_t_clean_pr: ['Cleaning · {0}% · {1}', 'מנקה · {0}% · {1}'],
+  v_t_clean_p: ['Cleaning · {0}%', 'מנקה · {0}%'],
+  v_t_clean_r: ['Cleaning · {0}', 'מנקה · {0}'],
+  v_t_error: ['Error: {0}', 'שגיאה: {0}'],
+  vs_segment_cleaning: ['Cleaning rooms', 'מנקה חדרים'],
+  vs_zone_cleaning: ['Cleaning a zone', 'מנקה אזור'],
+  vs_installed: ['Installed', 'מותקן'],
+  vs_not_installed: ['Not installed', 'לא מותקן'],
+  vs_idle: ['Idle', 'במנוחה'],
+  vs_enabled: ['Enabled', 'פעיל'],
+  vs_disabled: ['Disabled', 'כבוי'],
+  vs_completed: ['Completed', 'הושלם'],
+  vs_charging: ['Charging', 'בטעינה'],
+  vs_charging_completed: ['Fully charged', 'טעון במלואו'],
+  vs_not_charging: ['Not charging', 'לא בטעינה'],
+  vs_no_error: ['No error', 'אין שגיאה'],
+  vs_sleeping: ['Sleeping', 'במצב שינה'],
+  vs_paused: ['Paused', 'מושהה'],
+  vs_cleaning: ['Cleaning', 'מנקה'],
+  vs_returning: ['Returning', 'חוזר'],
+  vs_docked: ['Docked', 'בעגינה'],
+  vs_washing: ['Washing', 'שוטף'],
+  vs_drying: ['Drying', 'מייבש'],
+  vs_emptying: ['Emptying', 'מרוקן'],
+  vs_standby: ['Standby', 'המתנה'],
+  vs_full: ['Full', 'מלא'],
+  vs_low: ['Low', 'נמוך'],
+  vs_error: ['Error', 'שגיאה'],
+  vs_on: ['On', 'פעיל'],
+  vs_off: ['Off', 'כבוי'],
+  vs_wet: ['Wet', 'רטוב'],
+  vs_moist: ['Moist', 'לח'],
+  vs_slightly_dry: ['Slightly dry', 'יבש חלקית'],
+  vs_quiet: ['Quiet', 'שקט'],
+  vs_standard: ['Standard', 'רגיל'],
+  vs_strong: ['Strong', 'חזק'],
+  vs_turbo: ['Turbo', 'טורבו'],
+  vs_sweeping: ['Sweeping', 'טאטוא'],
+  vs_mopping: ['Mopping', 'שטיפה'],
+  vs_sweeping_and_mopping: ['Sweeping and mopping', 'טאטוא ושטיפה'],
+  vs_no_warning: ['No warning', 'אין אזהרה'],
   tone_low: ['Low', 'נמוך'],
   /* the Owner's choices */
   mine_h: ['Your choices', 'ההגדרות שלכם'],
@@ -304,6 +382,20 @@ const CONDITIONS = new Set(['sunny', 'clear', 'cloudy', 'partlycloudy', 'rainy',
 export const conditionLabel = (t: Translate, condition: string): string => {
   const flat = condition.replace(/[^a-z]/g, '');
   return CONDITIONS.has(flat) ? t(`w_cond_${flat}` as HomeKey) : condition;
+};
+
+/** Vacuum and base-station values that have a text (the key is the value in lower case with underscores) */
+const VAC_VALUES = new Set(['segment_cleaning', 'zone_cleaning', 'installed', 'not_installed', 'idle', 'enabled', 'disabled', 'completed', 'charging', 'charging_completed', 'not_charging', 'no_error', 'sleeping', 'paused', 'cleaning', 'returning', 'docked', 'washing', 'drying', 'emptying', 'standby', 'full', 'low', 'error', 'on', 'off', 'wet', 'moist', 'slightly_dry', 'quiet', 'standard', 'strong', 'turbo', 'sweeping', 'mopping', 'sweeping_and_mopping', 'no_warning']);
+
+/**
+ * Text of a vacuum or base-station value ("Not installed", "charging_completed").
+ * @param t - Translate
+ * @param value - Home Assistant's value
+ * @returns Translated text, or the value itself when it is not known (show it with dir="auto")
+ */
+export const vacuumValueLabel = (t: Translate, value: string): string => {
+  const key = value.trim().toLowerCase().replace(/[\s-]+/g, '_');
+  return VAC_VALUES.has(key) ? t(`vs_${key}` as HomeKey) : value;
 };
 
 /** HVAC modes that have a text */

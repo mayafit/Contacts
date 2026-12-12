@@ -10,6 +10,8 @@
  *
  * Run:   node scripts/home-mock-api.js                (port 5000)
  *        HOME_MOCK_SCENARIO=trouble node scripts/home-mock-api.js   (things needing attention)
+ *        HOME_MOCK_SCENARIO=cleaning node scripts/home-mock-api.js  (the vacuum is mid-clean, with a base warning)
+ *        (in any scenario, Start or "Clean N rooms" on the vacuum starts a simulated clean)
  * Then:  npm run dev   and open http://localhost:3002/home
  * Not part of any build or image; for review only.
  * @module scripts/home-mock-api
@@ -43,6 +45,11 @@ function initialPrefs() {
 
 /** Puts the canned home in the shape of the chosen scenario */
 function applyScenario() {
+  if (SCENARIO === 'cleaning') {
+    beginClean(entityById('vacuum.dreame_x50'), [5, 10], 42, false);
+    entityById('sensor.dreame_x50_dirty_water_tank_status').state = 'not_installed';
+    return;
+  }
   if (SCENARIO !== 'trouble') {
     return;
   }
@@ -59,7 +66,56 @@ function applyScenario() {
   vac.attributes = { battery_level: 41, status: 'Error', error: 'Main brush tangled' };
   flags.internetDown = true;
 }
-applyScenario();
+
+/** Sets a Dreame sensor of the mock vacuum */
+const setSensor = (key, value) => {
+  const e = entityById(`${key === 'charging_state' ? 'binary_sensor' : 'sensor'}.dreame_x50_${key}`);
+  e.state = value;
+  e.lastChangedMinutesAgo = 0;
+  return e;
+};
+
+let cleanTimer = null;
+
+/** Puts the mock vacuum mid-clean and, when asked, lets the progress run to the end */
+function beginClean(vac, segments, percent, simulate = true) {
+  const rooms = vac.attributes.rooms;
+  const first = rooms.find((r) => r.id === segments[0]);
+  vac.state = 'cleaning';
+  vac.attributes = { ...vac.attributes, status: 'Cleaning', segment_cleaning: segments.length > 0, current_segment: first ? first.id : vac.attributes.current_segment };
+  setSensor('status', 'cleaning');
+  setSensor('task_status', 'segment_cleaning');
+  setSensor('charging_status', 'not_charging');
+  setSensor('charging_state', 'off');
+  setSensor('current_room', first ? first.name : 'Kitchen');
+  setSensor('cleaning_progress', String(percent));
+  setSensor('cleaning_time', String(Math.round(percent / 2.3)));
+  setSensor('cleaned_area', String(Math.round(percent * 0.3 * 10) / 10));
+  if (cleanTimer) {
+    clearInterval(cleanTimer);
+    cleanTimer = null;
+  }
+  if (simulate) {
+    cleanTimer = setInterval(() => {
+      const next = Math.min(100, Number(entityById('sensor.dreame_x50_cleaning_progress').state) + 8);
+      setSensor('cleaning_progress', String(next));
+      setSensor('cleaned_area', String(Math.round(next * 0.3 * 10) / 10));
+      setSensor('cleaning_time', String(Math.round(next / 2.3)));
+      ['cleaning_progress', 'cleaned_area', 'cleaning_time'].forEach((k) => push(`sensor.dreame_x50_${k}`));
+      if (next >= 100) {
+        clearInterval(cleanTimer);
+        cleanTimer = null;
+        vac.state = 'docked';
+        vac.attributes = { ...vac.attributes, status: 'Charging', segment_cleaning: false };
+        setSensor('status', 'sleeping');
+        setSensor('task_status', 'completed');
+        setSensor('cleaning_progress', 'unavailable');
+        setSensor('charging_state', 'on');
+        push(vac.entityId);
+      }
+    }, 3000);
+  }
+}
 
 const entityById = (id) => raw.flatMap((d) => d.entities).find((e) => e.entityId === id);
 const state = (includeHidden = false) => {
@@ -70,6 +126,7 @@ const state = (includeHidden = false) => {
   return s;
 };
 const deviceOf = (entityId) => state().devices.find((d) => d.entities.some((e) => e.entityId === entityId));
+applyScenario();
 
 const send = (res, status, body, headers = {}) => {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', ...headers });
@@ -163,8 +220,23 @@ function act(e, action, body) {
       e.attributes = { ...e.attributes, source: body.source };
       break;
     case 'start':
-      e.state = 'cleaning';
-      e.attributes = { ...e.attributes, status: 'Cleaning' };
+      if (e.platform === 'dreame_vacuum') {
+        beginClean(e, [], 1);
+      } else {
+        e.state = 'cleaning';
+        e.attributes = { ...e.attributes, status: 'Cleaning' };
+      }
+      break;
+    case 'clean_segment': {
+      const ids = (e.attributes.rooms || []).map((r) => r.id);
+      const segments = body.segments;
+      if (!Array.isArray(segments) || segments.length < 1 || segments.length > 10 || !segments.every((s) => Number.isInteger(s) && ids.includes(s))) {
+        return 'a segment is not one the vacuum reports';
+      }
+      beginClean(e, segments, 1);
+      break;
+    }
+    case 'locate':
       break;
     case 'pause':
       e.state = 'paused';
@@ -278,6 +350,13 @@ const server = http.createServer(async (req, res) => {
     return entityById(id) ? ok(res, history(id, Number(url.searchParams.get('hours') || 24))) : fail(res, 400, 'INVALID_INPUT', 'Unknown entity.');
   }
   if ((g = m(/^\/api\/home\/v2\/entities\/([^/]+)\/image$/))) {
+    if (decodeURIComponent(g[1]).startsWith('camera.')) {
+      const v = entityById('vacuum.dreame_x50');
+      const pct = entityById('sensor.dreame_x50_cleaning_progress').state;
+      const map = `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="420" viewBox="0 0 600 420"><rect width="600" height="420" fill="#e7ecf5"/><g fill="#fff" stroke="#9aa7bd" stroke-width="3"><rect x="40" y="40" width="200" height="160"/><rect x="240" y="40" width="160" height="160"/><rect x="400" y="40" width="160" height="340"/><rect x="40" y="200" width="360" height="180"/></g><path d="M80 120 L200 120 L200 300 L330 300" fill="none" stroke="#1d4ed8" stroke-width="4" stroke-dasharray="10 6"/><circle cx="330" cy="300" r="10" fill="#15803d"/><text x="20" y="404" font-family="sans-serif" font-size="16" fill="#586172">mock map · ${v.state} · ${pct}% · ${new Date().toLocaleTimeString()}</text></svg>`;
+      res.writeHead(200, { 'Content-Type': 'image/svg+xml', 'Cache-Control': 'private, max-age=15' });
+      return res.end(map);
+    }
     const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="136" height="136"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6366f1"/><stop offset=".6" stop-color="#ec4899"/><stop offset="1" stop-color="#f59e0b"/></linearGradient></defs><rect width="136" height="136" rx="20" fill="url(#g)"/></svg>';
     res.writeHead(200, { 'Content-Type': 'image/svg+xml', 'Cache-Control': 'private, max-age=60' });
     return res.end(svg);

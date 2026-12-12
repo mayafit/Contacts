@@ -458,7 +458,177 @@ public class HomeFenceTests
     {
         Refused("switch.robot_child_lock", "turn_on");
         Refused(HomeFixture.HeaterSensor, "turn_on");
-        Assert.Empty(HomeFence.AllowedActions(Entity("switch.robot_child_lock")));
+        Assert.Empty(HomeFence.AllowedActions(Entity(HomeFixture.HeaterSensor)));
+    }
+
+    [Theory]
+    [InlineData("switch.robot_child_lock", "switch", "turn_on")]
+    [InlineData("switch.robot_carpet_boost", "switch", "turn_off")]
+    [InlineData("button.robot_empty_dustbin", "button", "press")]
+    [InlineData("select.robot_suction_level", "select", "select_option")]
+    [InlineData("number.robot_volume", "number", "set_value")]
+    public void Only_the_dreame_vacuum_is_controllable_every_other_entity_of_the_device_is_read_only(string id, string domain, string action)
+    {
+        // Control is on for every device, and the entity is a plain (non-config) one: still no action
+        var state = new HaState(id, "on", null, new Dictionary<string, JsonElement>());
+        var entity = new HomeEntityView(id, domain, HomeFence.DreamePlatform, "X", null, HomeFixture.Vacuum, true, state);
+        Assert.Empty(HomeFence.AllowedActions(entity));
+
+        // Through the whole fence: the directory no longer lists it, and a snapshot that did would still not allow it
+        Refused(id, action);
+        Refused(id, "turn_on");
+        Refused(id, "turn_off");
+    }
+
+    [Fact]
+    public void The_vacuum_keeps_only_its_listed_readings_and_the_live_map_of_the_many_dreame_entities()
+    {
+        var ids = _all.FindDevice(HomeFixture.Vacuum)!.Entities.Select(e => e.EntityId).OrderBy(x => x, StringComparer.Ordinal).ToList();
+        Assert.Equal(new[] { "camera.robot_map", "sensor.robot_cleaning_progress", "sensor.robot_dust_bag_status", "vacuum.robot" }, ids);
+        var map = _all.FindDevice(HomeFixture.Vacuum)!.Entities.Single(e => e.EntityId == "camera.robot_map");
+        Assert.Equal(HomeDreame.MapKey, map.TranslationKey);
+        Assert.Equal("dust_bag_status", _all.FindDevice(HomeFixture.Vacuum)!.Entities.Single(e => e.EntityId == "sensor.robot_dust_bag_status").TranslationKey);
+        Assert.Equal("cleaning_progress", _all.FindDevice(HomeFixture.Vacuum)!.Entities.Single(e => e.EntityId == "sensor.robot_cleaning_progress").TranslationKey);
+    }
+
+    [Fact]
+    public void Clean_segment_is_refused_for_a_room_of_another_floor_when_a_map_is_selected()
+    {
+        var f = new HomeFixture(Now);
+        var raw = f.Raw();
+        var attrs = new Dictionary<string, JsonElement>
+        {
+            ["selected_map"] = JsonSerializer.SerializeToElement("Floor 1"),
+            ["rooms"] = JsonSerializer.SerializeToElement(new Dictionary<string, object>
+            {
+                ["Floor 1"] = new[] { new { id = 2, name = "A" }, new { id = 5, name = "B" } },
+                ["Map 2"] = new[] { new { id = 1, name = "C" } }
+            })
+        };
+        var states = raw.States.ToDictionary(s => s.Key, s => s.Key == "vacuum.robot" ? s.Value with { Attributes = attrs } : s.Value);
+        var snapshot = HomeSnapshot.Build(raw with { States = states }, f.ControlEverything(), new HashSet<string>(), Now);
+        Assert.Equal(new List<int> { 5, 2 }, Plan("vacuum.robot", "clean_segment", "{\"segments\":[5,2]}", snapshot).Call.Data["segments"]);
+        Refused("vacuum.robot", "clean_segment", "{\"segments\":[1]}", snapshot);
+        Refused("vacuum.robot", "clean_segment", "{\"segments\":[2,1]}", snapshot);
+    }
+
+    [Fact]
+    public void Only_a_dreame_vacuums_own_map_camera_counts_as_the_live_map()
+    {
+        var device = _all.FindDevice(HomeFixture.Vacuum)!;
+        Assert.True(_all.TryFindEntity("camera.robot_map", out _, out var map));
+        Assert.True(HomeDreame.IsLiveMapCamera(device, map));
+        Assert.False(HomeDreame.IsLiveMapCamera(device, map with { TranslationKey = "map_1" }));
+        Assert.False(HomeDreame.IsLiveMapCamera(device, map with { TranslationKey = null }));
+        Assert.False(HomeDreame.IsLiveMapCamera(device, map with { Platform = "generic" }));
+        Assert.False(HomeDreame.IsLiveMapCamera(device, map with { SourceDeviceId = "another-device" }));
+
+        // The vacuum is another integration's: its camera is not a Dreame map
+        var other = OtherPlatformVacuum();
+        Assert.True(other.TryFindEntity("camera.robot_map", out var otherDevice, out var otherMap));
+        Assert.False(HomeDreame.IsLiveMapCamera(otherDevice, otherMap));
+    }
+
+    private static Dictionary<string, JsonElement> RoomAttrs(object rooms, string? selected)
+    {
+        var attrs = new Dictionary<string, JsonElement> { ["rooms"] = JsonSerializer.SerializeToElement(rooms) };
+        if (selected != null)
+        {
+            attrs["selected_map"] = JsonSerializer.SerializeToElement(selected);
+        }
+
+        return attrs;
+    }
+
+    [Fact]
+    public void Several_floors_without_a_matching_selected_map_give_no_rooms_because_ids_repeat_across_maps()
+    {
+        var floors = new Dictionary<string, object> { ["A"] = new[] { new { id = 1, name = "X" } }, ["B"] = new[] { new { id = 1, name = "Y" } } };
+        Assert.Empty(HomeDreame.Rooms(RoomAttrs(floors, null)));
+        Assert.Empty(HomeDreame.Rooms(RoomAttrs(floors, "Unknown")));
+        Assert.Equal("Y", Assert.Single(HomeDreame.Rooms(RoomAttrs(floors, "B"))).Name);
+
+        // One floor, or a plain list, needs no selection
+        Assert.Single(HomeDreame.Rooms(RoomAttrs(new Dictionary<string, object> { ["A"] = new[] { new { id = 1, name = "X" } } }, null)));
+        Assert.Single(HomeDreame.Rooms(RoomAttrs(new[] { new { id = 3, name = "Z" } }, null)));
+    }
+
+    [Fact]
+    public void A_vacuum_with_several_floors_and_no_selected_map_offers_no_clean_segment()
+    {
+        var f = new HomeFixture(Now);
+        var raw = f.Raw();
+        var attrs = RoomAttrs(new Dictionary<string, object> { ["A"] = new[] { new { id = 1, name = "X" } }, ["B"] = new[] { new { id = 1, name = "Y" } } }, null);
+        var states = raw.States.ToDictionary(s => s.Key, s => s.Key == "vacuum.robot" ? s.Value with { Attributes = attrs } : s.Value);
+        var snapshot = HomeSnapshot.Build(raw with { States = states }, f.ControlEverything(), new HashSet<string>(), Now);
+        Assert.DoesNotContain("clean_segment", HomeFence.AllowedActions(snapshot.FindDevice(HomeFixture.Vacuum)!.Entities.Single(e => e.EntityId == "vacuum.robot")));
+        Refused("vacuum.robot", "clean_segment", "{\"segments\":[1]}", snapshot);
+    }
+
+    [Fact]
+    public void A_room_name_loses_invisible_format_characters()
+    {
+        var attrs = RoomAttrs(new[] { new { id = 4, name = "Kit\u202Echen" } }, null);
+        Assert.Equal("#4", Assert.Single(HomeDreame.Rooms(attrs)).Name);
+    }
+
+    [Fact]
+    public void Clean_segment_refuses_a_repeated_room()
+    {
+        Refused("vacuum.robot", "clean_segment", "{\"segments\":[1,1]}");
+        Refused("vacuum.robot", "clean_segment", "{\"segments\":[1,2,1]}");
+        Assert.Equal(new List<int> { 2, 1 }, Plan("vacuum.robot", "clean_segment", "{\"segments\":[2,1]}").Call.Data["segments"]);
+    }
+
+    [Fact]
+    public void A_dreame_device_is_curated_and_read_only_even_when_its_vacuum_entity_is_disabled()
+    {
+        var f = new HomeFixture(Now);
+        var raw = f.Raw();
+        var entities = raw.Entities.Select(e => e.EntityId == "vacuum.robot" ? e with { Disabled = true } : e).ToList();
+        var snapshot = HomeSnapshot.Build(raw with { Entities = entities }, f.ControlEverything(), new HashSet<string>(), Now);
+        var ids = snapshot.FindDevice(HomeFixture.Vacuum)!.Entities.Select(e => e.EntityId).OrderBy(x => x, StringComparer.Ordinal).ToList();
+        Assert.Equal(new[] { "sensor.robot_cleaning_progress", "sensor.robot_dust_bag_status" }, ids);
+        foreach (var id in new[] { "switch.robot_carpet_boost", "button.robot_empty_dustbin", "number.robot_volume" })
+        {
+            Refused(id, "turn_on", null, snapshot);
+            Refused(id, "press", null, snapshot);
+        }
+    }
+
+    [Fact]
+    public void The_dangerous_dreame_services_are_not_actions_of_the_vacuum()
+    {
+        foreach (var action in new[] { "send_command", "set_property", "vacuum_set_property", "call_action", "vacuum_call_action", "install_voice_pack",
+                     "restore_map_from_file", "vacuum_restore_map_from_file", "clean_zone", "vacuum_clean_zone", "set_fan_speed" })
+        {
+            Refused("vacuum.robot", action, "{}");
+        }
+
+        Assert.Equal(new[] { "start", "pause", "stop", "return_to_base", "locate", "clean_segment" }, HomeFence.AllowedActions(Entity("vacuum.robot")));
+    }
+
+    [Fact]
+    public void The_vacuums_attributes_carry_the_selected_maps_rooms_flat_and_its_readings()
+    {
+        var attrs = new Dictionary<string, JsonElement>
+        {
+            ["status"] = JsonSerializer.SerializeToElement("sleeping"), ["has_error"] = JsonSerializer.SerializeToElement(false),
+            ["selected_map"] = JsonSerializer.SerializeToElement("Floor 1"), ["cleaning_sequence"] = JsonSerializer.SerializeToElement(new[] { 2, 5 }),
+            ["access_token"] = JsonSerializer.SerializeToElement("SECRET"), ["map_data"] = JsonSerializer.SerializeToElement(new { a = 1 }),
+            ["rooms"] = JsonSerializer.SerializeToElement(new Dictionary<string, object>
+            {
+                ["Floor 1"] = new[] { new { id = 2, name = "Room", icon = "mdi:sofa" } }, ["Map 2"] = new[] { new { id = 1, name = "Other" } }
+            })
+        };
+        var filtered = HomeAttributes.Filter("vacuum", "docked", attrs);
+        Assert.False(filtered.ContainsKey("access_token"));
+        Assert.False(filtered.ContainsKey("map_data"));
+        Assert.Equal("sleeping", filtered["status"].GetString());
+        Assert.Equal("Floor 1", filtered["selected_map"].GetString());
+        var rooms = filtered["rooms"].EnumerateArray().ToList();
+        Assert.Single(rooms);
+        Assert.Equal((2, "Room", "mdi:sofa"), (rooms[0].GetProperty("id").GetInt32(), rooms[0].GetProperty("name").GetString(), rooms[0].GetProperty("icon").GetString()));
     }
 
     private HomeEntityView Entity(string id)

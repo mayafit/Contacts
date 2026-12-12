@@ -12,7 +12,7 @@ namespace ContactsApi.Infrastructure.Home;
 /// <summary>An entity as the entity registry lists it</summary>
 public sealed record HaRawEntity(
     string EntityId, string? Platform, string? DeviceId, string? AreaId, string? Category,
-    bool Disabled, bool Hidden, string? Name, string? OriginalName, string? UniqueId);
+    bool Disabled, bool Hidden, string? Name, string? OriginalName, string? UniqueId, string? TranslationKey = null);
 
 /// <summary>A device as the device registry lists it</summary>
 public sealed record HaRawDevice(
@@ -35,9 +35,10 @@ public sealed record HomeRawData(
 /// <param name="SourceDeviceId">The Home Assistant device that owns it (a merge does not change this)</param>
 /// <param name="ControlEnabled">Whether the Owner turned control on for the owning device</param>
 /// <param name="State">The state read from Home Assistant</param>
+/// <param name="TranslationKey">The integration's key for the entity (read for a Dreame vacuum's sensors and map); null elsewhere</param>
 public sealed record HomeEntityView(
     string EntityId, string Domain, string? Platform, string Name, string? Category,
-    string SourceDeviceId, bool ControlEnabled, HaState State)
+    string SourceDeviceId, bool ControlEnabled, HaState State, string? TranslationKey = null)
 {
     /// <summary>Configuration and diagnostic entities are details only and are never controllable</summary>
     public bool IsDetail => Category != null;
@@ -156,6 +157,11 @@ public sealed class HomeSnapshot
             .GroupBy(e => e.DeviceId!, StringComparer.Ordinal)
             .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.Ordinal);
 
+        // A Dreame device is curated even when its vacuum entity is disabled or hidden (its ~255 entities must not be sent)
+        var dreameVacuums = raw.Entities.Where(e => e.DeviceId != null).GroupBy(e => e.DeviceId!, StringComparer.Ordinal)
+            .Select(g => (Device: g.Key, Vacuum: HomeDreame.VacuumOf(g)))
+            .Where(x => x.Vacuum != null).ToDictionary(x => x.Device, x => x.Vacuum!, StringComparer.Ordinal);
+
         var built = new List<(HaRawDevice Raw, HomePrefsEntry Pref, string Room, List<HaRawEntity> Entities)>();
         foreach (var (id, entities) in byDevice)
         {
@@ -163,6 +169,13 @@ public sealed class HomeSnapshot
             if (!entities.Any(e => Domain(e.EntityId) == "vacuum"))
             {
                 entities.RemoveAll(e => Domain(e.EntityId) == "camera");
+            }
+
+            if (dreameVacuums.TryGetValue(id, out var dreame))
+            {
+                // A Dreame device has ~260 entities: keep the vacuum, the listed readings and the live map only
+                var kept = HomeDreame.Curate(entities, dreame).Select(k => k.EntityId).ToHashSet(StringComparer.Ordinal);
+                entities.RemoveAll(e => !kept.Contains(e.EntityId));
             }
 
             if (entities.Count == 0)
@@ -220,7 +233,8 @@ public sealed class HomeSnapshot
         {
             var control = m.Pref.ControlEnabled ?? m.Entities.Any(e => legacy.Contains(e.EntityId));
             var name = DeviceName(m.Raw, m.Pref);
-            entities.AddRange(m.Entities.Select(e => ToEntity(raw, e, name, m.Raw.Id, control)));
+            var dreame = HomeDreame.VacuumOf(raw.Entities.Where(x => x.DeviceId == m.Raw.Id));
+            entities.AddRange(m.Entities.Select(e => ToEntity(raw, e, name, m.Raw.Id, control, dreame == null ? null : HomeDreame.KeyOf(e, dreame))));
         }
 
         entities = entities.OrderBy(e => e.IsDetail ? 1 : 0).ThenBy(e => Rank(e.Domain)).ThenBy(e => e.Name, StringComparer.CurrentCultureIgnoreCase)
@@ -231,7 +245,7 @@ public sealed class HomeSnapshot
             ordered.Select(m => m.Raw.Id).ToList(), entities, HeaterAutoOff(entities, now));
     }
 
-    private static HomeEntityView ToEntity(HomeRawData raw, HaRawEntity e, string deviceName, string sourceDeviceId, bool control)
+    private static HomeEntityView ToEntity(HomeRawData raw, HaRawEntity e, string deviceName, string sourceDeviceId, bool control, string? key)
     {
         var state = raw.States[e.EntityId];
         var friendly = state.Attributes.TryGetValue("friendly_name", out var f) && f.ValueKind == JsonValueKind.String ? f.GetString() : null;
@@ -242,7 +256,7 @@ public sealed class HomeSnapshot
         }
 
         return new HomeEntityView(e.EntityId, Domain(e.EntityId), e.Platform, name.Length == 0 ? deviceName : name,
-            e.Category, sourceDeviceId, control, state);
+            e.Category, sourceDeviceId, control, state, key);
     }
 
     /// <summary>

@@ -21,9 +21,11 @@ namespace ContactsApi.Infrastructure.Home;
 /// <param name="Actions">The action names the action endpoint accepts for this entity right now</param>
 /// <param name="Attributes">The allow-listed attributes of its domain</param>
 /// <param name="Picture">The v2 image endpoint path when the entity has artwork; never a Home Assistant link</param>
+/// <param name="Key">A Dreame vacuum's sensors and map camera: the integration's key for the entity (<c>cleaning_progress</c>, <c>map</c>); null elsewhere</param>
 public record HomeV2Entity(
     string EntityId, string Name, string Domain, string State, bool Available, DateTimeOffset? LastChanged,
-    string? Category, bool ReadOnly, IReadOnlyList<string> Actions, IReadOnlyDictionary<string, JsonElement> Attributes, string? Picture);
+    string? Category, bool ReadOnly, IReadOnlyList<string> Actions, IReadOnlyDictionary<string, JsonElement> Attributes, string? Picture,
+    string? Key = null);
 
 /// <summary>A device as the browser gets it</summary>
 /// <param name="Id">The Home Assistant device id (of the first of the merged devices)</param>
@@ -72,6 +74,7 @@ public class HomeV2Service
     private readonly HomeLiveFeed _live;
     private readonly HomeFence _fence;
     private readonly HomeAssistantClient _client;
+    private readonly HomeImageCache _images;
     private readonly IHomePrefsStore _prefs;
     private readonly HomeOptions _options;
     private readonly TimeProvider _time;
@@ -79,12 +82,13 @@ public class HomeV2Service
 
     /// <summary>Creates the service</summary>
     public HomeV2Service(HomeDirectory directory, HomeLiveFeed live, HomeFence fence, HomeAssistantClient client, IHomePrefsStore prefs,
-        HomeOptions options, TimeProvider time, ILogger<HomeV2Service> logger)
+        HomeOptions options, TimeProvider time, ILogger<HomeV2Service> logger, HomeImageCache images)
     {
         _directory = directory;
         _live = live;
         _fence = fence;
         _client = client;
+        _images = images;
         _prefs = prefs;
         _options = options;
         _time = time;
@@ -184,25 +188,38 @@ public class HomeV2Service
     /// <summary>
     /// The picture of one visible entity, fetched from Home Assistant's own proxy path read from the
     /// entity's current state. The request names only an entity id, never a URL.
+    /// A camera is served only when it is a Dreame vacuum's live map (never a saved map or any other camera),
+    /// and that picture is reused for <see cref="HomeImageCache.Ttl"/> so open panels do not make Home Assistant re-render it.
     /// </summary>
-    /// <exception cref="HomeNotFoundException">Unknown or hidden entity, no picture, a path outside the allowed proxies, or not a picture</exception>
+    /// <exception cref="HomeNotFoundException">Unknown or hidden entity, a camera that is not a live map, no picture, a path outside the allowed proxies, or not a picture</exception>
     public async Task<HaImage> GetImageAsync(string owner, string entityId, CancellationToken ct)
     {
         var snapshot = await BuildAsync(owner, fresh: false, ct);
-        if (!HomeFence.IsValidEntityId(entityId) || !snapshot.TryFindEntity(entityId, out _, out _))
+        if (!HomeFence.IsValidEntityId(entityId) || !snapshot.TryFindEntity(entityId, out var device, out var entity))
         {
             throw new HomeNotFoundException();
         }
 
+        if (entity.Domain == "camera")
+        {
+            if (!HomeDreame.IsLiveMapCamera(device, entity))
+            {
+                throw new HomeNotFoundException();
+            }
+
+            var map = await _images.GetOrFetchAsync(entityId, () => FetchImageAsync(entityId, ct: default), ct) ?? throw new HomeNotFoundException();
+            return map with { MaxAgeSeconds = (int)HomeImageCache.Ttl.TotalSeconds };
+        }
+
+        return await FetchImageAsync(entityId, ct) ?? throw new HomeNotFoundException();
+    }
+
+    private async Task<HaImage?> FetchImageAsync(string entityId, CancellationToken ct)
+    {
         var state = await _client.GetStateAsync(entityId, ct);
         var picture = state != null && state.Attributes.TryGetValue("entity_picture", out var p) && p.ValueKind == JsonValueKind.String ? p.GetString() : null;
         var path = HomeImagePath.For(entityId, picture);
-        if (path == null)
-        {
-            throw new HomeNotFoundException();
-        }
-
-        return await _client.GetImageAsync(path, HomeImagePath.MaxBytes, ct) ?? throw new HomeNotFoundException();
+        return path == null ? null : await _client.GetImageAsync(path, HomeImagePath.MaxBytes, ct);
     }
 
     private async Task<HomeSnapshot> BuildAsync(string owner, bool fresh, CancellationToken ct)
@@ -225,11 +242,13 @@ public class HomeV2Service
     {
         // A hidden device is listed only so it can be shown again: never controllable
         IReadOnlyList<string> actions = readOnly ? Array.Empty<string>() : HomeFence.AllowedActions(e);
-        var picture = e.State.Attributes.TryGetValue("entity_picture", out var p) && p.ValueKind == JsonValueKind.String
+        // A camera is served only as a Dreame live map (anything else is a 404), so no other camera gets a picture link
+        var picture = (e.Domain != "camera" || (e.Platform == HomeFence.DreamePlatform && e.TranslationKey == HomeDreame.MapKey))
+            && e.State.Attributes.TryGetValue("entity_picture", out var p) && p.ValueKind == JsonValueKind.String
             && HomeImagePath.For(e.EntityId, p.GetString()) != null
             ? $"/api/home/v2/entities/{e.EntityId}/image"
             : null;
         return new HomeV2Entity(e.EntityId, e.Name, e.Domain, e.State.State, e.State.State is not ("unavailable" or "unknown"), e.State.LastChanged,
-            e.Category, actions.Count == 0, actions, HomeAttributes.Filter(e.Domain, e.State.State, e.State.Attributes), picture);
+            e.Category, actions.Count == 0, actions, HomeAttributes.Filter(e.Domain, e.State.State, e.State.Attributes), picture, e.TranslationKey);
     }
 }

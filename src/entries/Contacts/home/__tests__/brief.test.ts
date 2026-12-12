@@ -156,6 +156,8 @@ describe('homeAttention', () => {
     });
     it('ignores "no error"', () => {
       expect(kinds(facts(vac('docked', 'No error')))).not.toContain('vacuum');
+      expect(kinds(facts(vac('docked', 'no_error')))).not.toContain('vacuum');
+      expect(kinds(facts(vac('docked', 'No_Error')))).not.toContain('vacuum');
     });
   });
 

@@ -17,7 +17,7 @@ import {
   strAttr,
   TIMER_PICKS,
 } from './model';
-import { Gauge, Icon, Ring, Sparkline } from './parts';
+import { Icon, Ring, Sparkline } from './parts';
 import { hvacLabel, type Translate } from './strings';
 import type { HomeActionBody, HomeDevice, HomeEntity } from './types';
 
@@ -524,46 +524,6 @@ export const ClimateControl: React.FC<ControlProps> = ({ entity, t, busy, run })
           </div>
         </>
       )}
-    </div>
-  );
-};
-
-/**
- * A vacuum, the basic tile's controls: battery, status, start, pause and dock (the full
- * sheet with rooms is story 23.22).
- * @param props - Control props
- * @returns The controls
- */
-export const VacuumControl: React.FC<ControlProps> = ({ entity, t, busy, run }) => {
-  const battery = numAttr(entity, 'battery_level');
-  const status = strAttr(entity, 'status') ?? entity.state;
-  return (
-    <div className="blk">
-      {battery !== undefined && <Gauge label={t('battery')} percent={battery} low={battery < 15} color="var(--green)" />}
-      <p style={{ margin: '8px 0' }}>
-        <span style={{ color: 'var(--muted)' }}>{t('status')}: </span>
-        <b dir="auto">{status}</b>
-      </p>
-      <div className="vac-row">
-        {can(entity, 'start') && (
-          <button type="button" className="btn pri" disabled={busy} onClick={() => run('start')}>
-            <Icon name="play" className="sm" />
-            {t('v_start')}
-          </button>
-        )}
-        {can(entity, 'pause') && (
-          <button type="button" className="btn" disabled={busy} onClick={() => run('pause')}>
-            <Icon name="pause" className="sm" />
-            {t('pause')}
-          </button>
-        )}
-        {can(entity, 'return_to_base') && (
-          <button type="button" className="btn" disabled={busy} onClick={() => run('return_to_base')}>
-            <Icon name="home" className="sm" />
-            {t('v_dock')}
-          </button>
-        )}
-      </div>
     </div>
   );
 };

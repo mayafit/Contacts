@@ -48,6 +48,7 @@ public static class HomeRegistration
         });
         services.AddSingleton<HomeDirectory>();
         services.AddSingleton<HomeFence>();
+        services.AddSingleton<HomeImageCache>();
         services.TryAddScoped<IHomePrefsStore, OwnerHomePrefsStore>();
         services.AddScoped<HomeV2Service>();
 

@@ -134,7 +134,7 @@ public class HomeDirectory
     public static IReadOnlyList<HaRawEntity> ParseEntities(JsonElement result) =>
         Objects(result).Where(e => Str(e, "entity_id") != null).Select(e => new HaRawEntity(
             Str(e, "entity_id")!, Str(e, "platform"), Str(e, "device_id"), Str(e, "area_id"), Str(e, "entity_category"),
-            Str(e, "disabled_by") != null, Str(e, "hidden_by") != null, Str(e, "name"), Str(e, "original_name"), Str(e, "unique_id"))).ToList();
+            Str(e, "disabled_by") != null, Str(e, "hidden_by") != null, Str(e, "name"), Str(e, "original_name"), Str(e, "unique_id"), Str(e, "translation_key"))).ToList();
 
     /// <summary>The states by entity id</summary>
     public static IReadOnlyDictionary<string, HaState> ParseStates(JsonElement result)

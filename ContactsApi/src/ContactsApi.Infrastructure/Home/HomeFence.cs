@@ -96,6 +96,13 @@ public sealed partial class HomeFence
             return Array.Empty<string>();
         }
 
+        // Dreame: only the vacuum itself is controllable; every other entity of the device (switches, selects,
+        // numbers, buttons) is read-only even when the Owner turns control on for the device
+        if (e.Platform == DreamePlatform && e.Domain != "vacuum")
+        {
+            return Array.Empty<string>();
+        }
+
         var attrs = e.State.Attributes;
         var f = Features(attrs);
         var actions = new List<string>();
@@ -293,7 +300,7 @@ public sealed partial class HomeFence
             case ("vacuum", "clean_segment"):
                 var reported = SegmentIds(e.State.Attributes);
                 var segments = body.IntList("segments", int.MinValue, int.MaxValue, 1, MaxSegments) ?? throw Refuse(e.EntityId, action, "segments are required");
-                data["segments"] = segments.All(reported.Contains) ? segments : throw Refuse(e.EntityId, action, "a segment is not one the vacuum reports");
+                data["segments"] = segments.Distinct().Count() == segments.Count && segments.All(reported.Contains) ? segments : throw Refuse(e.EntityId, action, "a segment is repeated or is not one the vacuum reports");
                 return new HomeServiceCall(DreamePlatform, "vacuum_clean_segment", data);
             default:
                 return Done(e, action, body, data);
@@ -332,35 +339,9 @@ public sealed partial class HomeFence
     private static double? Number(IReadOnlyDictionary<string, JsonElement> attrs, string name) =>
         attrs.TryGetValue(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetDouble(out var n) && double.IsFinite(n) ? n : null;
 
-    /// <summary>
-    /// The room ids a Dreame vacuum reports: <c>rooms</c> is a map of floor name to a list of
-    /// <c>{ "id": n, "name": ... }</c> (or a plain list of them); <c>segments</c> is read the same way
-    /// </summary>
-    private static HashSet<int> SegmentIds(IReadOnlyDictionary<string, JsonElement> attrs)
-    {
-        var ids = new HashSet<int>();
-        foreach (var key in new[] { "rooms", "segments" })
-        {
-            if (!attrs.TryGetValue(key, out var v))
-            {
-                continue;
-            }
-
-            var lists = v.ValueKind == JsonValueKind.Object ? v.EnumerateObject().Select(p => p.Value) : new[] { v };
-            foreach (var list in lists.Where(l => l.ValueKind == JsonValueKind.Array))
-            {
-                foreach (var item in list.EnumerateArray())
-                {
-                    if (item.ValueKind == JsonValueKind.Object && item.TryGetProperty("id", out var id) && id.TryGetInt32(out var n))
-                    {
-                        ids.Add(n);
-                    }
-                }
-            }
-        }
-
-        return ids;
-    }
+    /// <summary>The room ids the vacuum reports for its selected map (see <see cref="HomeDreame.Rooms"/>)</summary>
+    private static HashSet<int> SegmentIds(IReadOnlyDictionary<string, JsonElement> attrs) =>
+        HomeDreame.Rooms(attrs).Select(r => r.Id).ToHashSet();
 
     [GeneratedRegex("^[a-z_]+\\.[a-z0-9_]+\\z")]
     private static partial Regex EntityIdPattern();

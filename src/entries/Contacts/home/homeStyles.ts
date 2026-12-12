@@ -278,6 +278,24 @@ details dt{color:var(--muted)}details dd{margin:0;font-weight:600}
 .rm-grid button{min-height:48px;border-radius:14px;border:1px solid var(--line);background:var(--card2);font-weight:600}
 .rm-grid button:disabled{opacity:.45}
 .vac-row{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+.vac-facts{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin:10px 0 0;font-size:calc(14px * var(--ui-body,1))}
+.vac-facts dt{color:var(--muted)}.vac-facts dd{margin:0;font-weight:600}
+.vac-err{background:var(--warn-t);color:var(--warn);margin:0 0 10px}
+.vac-stats{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
+.vac-note{margin:8px 0 0;font-size:calc(13px * var(--ui-small,1));color:var(--muted)}
+.vac-chips{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
+.vchip{display:flex;flex-direction:column;gap:2px;border-radius:14px;padding:8px 12px;border:1px solid var(--line);background:var(--card2);font-size:calc(13px * var(--ui-small,1));min-width:0}
+.vchip .vchip-l{color:var(--muted)}.vchip b{font-size:calc(14px * var(--ui-body,1))}
+.vchip.ok{border-color:var(--green);background:var(--green-t)}
+.vchip.warn{border-color:var(--amber);background:var(--amber-t);color:var(--amber-text)}.vchip.warn .vchip-l{color:var(--amber-text)}
+.sr-only{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+.vac-rooms{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.vroom{min-height:44px;padding:0 14px;border-radius:999px;border:1px solid var(--line);background:var(--card2);font-weight:600;display:inline-flex;align-items:center;gap:8px}
+.vroom.on{background:var(--blue);color:var(--ink-on);border-color:transparent}
+.vroom[disabled]{opacity:.45}
+.vorder{font-style:normal;font-size:12px;min-width:20px;height:20px;border-radius:10px;background:var(--ink-on);color:var(--blue);display:inline-grid;place-items:center}
+.vac-rooms+.vac-note+.btn,.vac-note+.btn{margin-top:10px}
+.vac-map{display:block;width:100%;max-height:420px;object-fit:contain;border-radius:16px;background:var(--card2);border:1px solid var(--line)}
 @keyframes sheetUp{from{transform:translateY(40px);opacity:0}to{transform:none;opacity:1}}
 @keyframes sheetIn{from{transform:translateX(calc(var(--dir)*40px));opacity:0}to{transform:none;opacity:1}}
 @media (min-width:900px){.sheet{animation-name:sheetIn;transform:none}}

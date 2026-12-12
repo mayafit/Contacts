@@ -725,6 +725,78 @@ public class HomeV2EndpointTests
             (await rig.Host.SendAsync(HttpMethod.Get, $"/api/home/v2/entities/{HomeFixture.SamsungMedia}/image", appHeaders: false)).StatusCode);
     }
 
+    private const string MapUrl = "/api/home/v2/entities/camera.robot_map/image";
+
+    private static void ServeMap(Rig rig)
+    {
+        rig.Ha.States["camera.robot_map"] = FakeHomeAssistant.State("camera.robot_map", "idle", "2026-12-06T09:00:00+00:00",
+            "{\"entity_picture\":\"/api/camera_proxy/camera.robot_map?token=MAPTOKEN\"}");
+        rig.Ha.Binary["/api/camera_proxy/camera.robot_map"] = ("image/png", Png);
+    }
+
+    [Fact]
+    public async Task The_live_map_is_served_with_a_short_browser_cache_and_reused_server_side()
+    {
+        await using var rig = await StartAsync();
+        ServeMap(rig);
+        var first = await rig.Host.SendAsync(HttpMethod.Get, MapUrl, appHeaders: false);
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+        Assert.Equal(Png, await first.Content.ReadAsByteArrayAsync());
+        Assert.True(first.Headers.CacheControl!.Private);
+        Assert.Equal(TimeSpan.FromSeconds(15), first.Headers.CacheControl.MaxAge);
+        Assert.Equal("nosniff", first.Headers.GetValues("X-Content-Type-Options").Single());
+        Assert.DoesNotContain("MAPTOKEN", string.Join(";", first.Headers.Select(h => string.Join(",", h.Value))));
+
+        var second = await rig.Host.SendAsync(HttpMethod.Get, MapUrl, appHeaders: false);
+        Assert.Equal(HttpStatusCode.OK, second.StatusCode);
+        Assert.Equal(Png, await second.Content.ReadAsByteArrayAsync());
+        Assert.Equal(1, rig.Ha.Requests.Count(r => r.PathAndQuery.StartsWith("/api/camera_proxy/", StringComparison.Ordinal)));
+        Assert.Equal(1, rig.Ha.Requests.Count(r => r.PathAndQuery.StartsWith("/api/states/camera.robot_map", StringComparison.Ordinal)));
+    }
+
+    [Theory]
+    [InlineData("camera.robot_map_1")]
+    [InlineData("camera.porch")]
+    [InlineData("camera.robot_map_2")]
+    public async Task A_saved_map_or_any_other_camera_is_404_and_never_fetched(string id)
+    {
+        await using var rig = await StartAsync();
+        ServeMap(rig);
+        rig.Ha.Binary["/api/camera_proxy/" + id] = ("image/png", Png);
+        var res = await rig.Host.SendAsync(HttpMethod.Get, $"/api/home/v2/entities/{id}/image", appHeaders: false);
+        Assert.Equal(HttpStatusCode.NotFound, res.StatusCode);
+        Assert.Empty(rig.Ha.Requests);
+    }
+
+    [Fact]
+    public async Task A_map_that_is_not_a_picture_is_404_and_is_not_kept()
+    {
+        await using var rig = await StartAsync();
+        ServeMap(rig);
+        rig.Ha.Binary["/api/camera_proxy/camera.robot_map"] = ("text/html", Png);
+        Assert.Equal(HttpStatusCode.NotFound, (await rig.Host.SendAsync(HttpMethod.Get, MapUrl, appHeaders: false)).StatusCode);
+        rig.Ha.Binary["/api/camera_proxy/camera.robot_map"] = ("image/png", Png);
+        Assert.Equal(HttpStatusCode.OK, (await rig.Host.SendAsync(HttpMethod.Get, MapUrl, appHeaders: false)).StatusCode);
+    }
+
+    [Fact]
+    public async Task The_state_carries_the_vacuums_readings_rooms_and_map_and_nothing_else_of_the_dreame_device()
+    {
+        await using var rig = await StartAsync();
+        var state = await DataAsync(await rig.Host.SendAsync(HttpMethod.Get, "/api/home/v2/state", appHeaders: false));
+        var device = DeviceOf(state, "vacuum.robot");
+        var entities = device.GetProperty("entities").EnumerateArray().ToList();
+        Assert.Equal(4, entities.Count);
+        var vacuum = entities.Single(e => e.GetProperty("entityId").GetString() == "vacuum.robot");
+        Assert.Equal(2, vacuum.GetProperty("attributes").GetProperty("rooms").GetArrayLength());
+        var map = entities.Single(e => e.GetProperty("entityId").GetString() == "camera.robot_map");
+        Assert.Equal("map", map.GetProperty("key").GetString());
+        Assert.Equal(MapUrl, map.GetProperty("picture").GetString());
+        Assert.Equal("cleaning_progress", entities.Single(e => e.GetProperty("entityId").GetString() == "sensor.robot_cleaning_progress").GetProperty("key").GetString());
+        Assert.DoesNotContain("MAPTOKEN", state.GetRawText());
+        Assert.DoesNotContain("robot_carpet_boost", state.GetRawText());
+    }
+
     public static IEnumerable<object[]> V2Calls() => new[]
     {
         new object[] { "GET", "/api/home/v2/state" },
