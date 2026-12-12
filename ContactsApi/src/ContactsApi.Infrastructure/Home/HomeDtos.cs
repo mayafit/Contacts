@@ -71,7 +71,10 @@ public record HaState(string EntityId, string State, DateTimeOffset? LastChanged
 public record HaHistoryPoint(DateTimeOffset At, string State);
 
 /// <summary>A picture fetched from Home Assistant</summary>
-public record HaImage(string ContentType, byte[] Bytes);
+/// <param name="ContentType">image/jpeg, image/png or image/webp</param>
+/// <param name="Bytes">The picture</param>
+/// <param name="MaxAgeSeconds">How long a browser may reuse it (a live map is reused only briefly)</param>
+public record HaImage(string ContentType, byte[] Bytes, int MaxAgeSeconds = 60);
 
 /// <summary>A logbook line as Home Assistant reports it</summary>
 public record HaLogbookEntry(

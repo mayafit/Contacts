@@ -27,7 +27,12 @@ public static class HomeAttributes
         {
             "hvac_modes", "hvac_action", "temperature", "current_temperature", "min_temp", "max_temp", "target_temp_step"
         },
-        ["vacuum"] = new[] { "battery_level", "status", "error" },
+        ["vacuum"] = new[]
+        {
+            "battery_level", "status", "error", "has_error", "current_segment", "segment_cleaning", "zone_cleaning", "washing", "drying",
+            "returning_to_wash", "low_water_warning", "cleaning_mode", "suction_level", "mop_pad", "mop_pad_humidity", "cleaning_time",
+            "cleaned_area", "cleaning_sequence", "selected_map"
+        },
         ["weather"] = new[] { "temperature", "temperature_unit", "humidity", "pressure", "pressure_unit", "wind_speed", "wind_speed_unit" }
     };
 
@@ -55,6 +60,12 @@ public static class HomeAttributes
         if (domain == "climate")
         {
             result["hvac_mode"] = JsonSerializer.SerializeToElement(state);
+        }
+
+        if (domain == "vacuum" && HomeDreame.Rooms(all) is { Count: > 0 } rooms)
+        {
+            // The vacuum's rooms are nested objects (floor to list), which the scalar filter drops: pass the selected map's rooms flat
+            result["rooms"] = JsonSerializer.SerializeToElement(rooms.Select(r => new Dictionary<string, object?> { ["id"] = r.Id, ["name"] = r.Name, ["icon"] = r.Icon }));
         }
 
         return result;
