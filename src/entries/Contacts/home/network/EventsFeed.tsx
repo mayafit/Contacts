@@ -43,12 +43,12 @@ const EventsFeed: React.FC<{ events: NetEvent[] | null; t: Translate; lang: Home
       <p className="nmuted">{t('net_events_none')}</p>
     ) : (
       <ol className="nevents">
-        {events.map((e) => {
+        {events.map((e, i) => {
           const severity = e.severity && e.severity in SEVERITY ? e.severity : 'info';
           const critical = severity === 'critical' && HIGHLIGHT.has(e.type ?? '');
           return (
             <li
-              key={e.id}
+              key={`${e.id}-${i}`}
               data-severity={severity}
               className={`${severity}${critical ? ' hot' : ''}`}
             >
@@ -68,4 +68,4 @@ const EventsFeed: React.FC<{ events: NetEvent[] | null; t: Translate; lang: Home
   </section>
 );
 
-export default EventsFeed;
+export default React.memo(EventsFeed);

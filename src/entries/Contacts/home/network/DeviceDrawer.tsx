@@ -31,9 +31,9 @@ const Bar: React.FC<{ title: string; segments: NetSegment[]; windowMs: number; t
         aria-label={`${title}. ${summary}`}
       >
         <rect className="bg" x={0} y={0} width={1000} height={24} />
-        {spans.map((s) => (
+        {spans.map((s, i) => (
           <rect
-            key={s.start}
+            key={`${s.start}-${i}`}
             x={s.start * 1000}
             y={0}
             width={Math.max(2, s.width * 1000)}

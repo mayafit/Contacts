@@ -35,12 +35,6 @@ export interface NetLive {
     rxBps: number | null;
     txBps: number | null;
     linkUp: boolean | null;
-    /** Not shown: this router reports wrong values */
-    linkMaxDownBps: number | null;
-    /** Not shown: this router reports wrong values */
-    linkMaxUpBps: number | null;
-    /** Not shown: this router reports wrong values */
-    connectionUptimeS: number | null;
   };
   devicesOnline: number;
   alertsOpen: number;

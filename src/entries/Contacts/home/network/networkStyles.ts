@@ -19,6 +19,7 @@ h4{font-size:calc(12px * var(--ui-small,1));margin:12px 0 6px;color:var(--n-mute
 .nrow .net-h{margin:0}
 .nbtn{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 16px;border-radius:12px;border:1px solid var(--n-line);
   background:rgba(34,211,238,.08);color:var(--n-text);font:inherit;font-weight:600;text-decoration:none;cursor:pointer}
+.nbtn:disabled{opacity:.45;cursor:default}
 .nbtn[aria-pressed=true]{background:var(--n-cyan);color:#04121a}
 .nbtn:focus-visible,.nsort:focus-visible,input:focus-visible,.nnode:focus-visible .hit{outline:3px solid var(--n-cyan);outline-offset:2px;stroke:var(--n-cyan);stroke-width:2}
 .nbanner{border:1px solid var(--n-amber);background:rgba(251,191,36,.1);color:var(--n-amber);border-radius:14px;padding:10px 14px}

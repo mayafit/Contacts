@@ -46,7 +46,7 @@ public record NetRtt(double? Gateway, double? Isp, double? Cloudflare, double? G
 public record NetLiveInternet(bool? Up, NetRtt? RttMs, double? LossPct, double? JitterMs);
 
 /// <summary>The WAN part of the live payload (bits per second)</summary>
-public record NetLiveWan(double? RxBps, double? TxBps, bool? LinkUp, double? LinkMaxDownBps, double? LinkMaxUpBps, double? ConnectionUptimeS);
+public record NetLiveWan(double? RxBps, double? TxBps, bool? LinkUp);
 
 /// <summary>GET /api/home/network/live</summary>
 public record NetLive(string? GeneratedAt, NetLiveInternet? Internet, NetLiveWan? Wan, int DevicesOnline, int AlertsOpen, NetEvent? LastEvent);

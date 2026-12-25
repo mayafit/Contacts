@@ -89,6 +89,11 @@ const NetworkCard: React.FC<{ t: Translate }> = ({ t }) => {
           <b>{t('net_offline_t')}</b> {t('net_offline_b')} {live ? t('net_stale') : ''}
         </p>
       )}
+      {status === 'expired' && (
+        <p className="nbanner" role="status">
+          {t('net_expired')}
+        </p>
+      )}
       {!live ? (
         status === 'loading' && <p role="status">{t('net_loading')}</p>
       ) : (

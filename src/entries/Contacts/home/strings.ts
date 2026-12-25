@@ -17,6 +17,14 @@ const L = {
   net_ops: ['Network operations', 'מרכז בקרת הרשת'],
   net_open: ['Open full view', 'פתיחת תצוגה מלאה'],
   net_back: ['Back to Home', 'חזרה לבית'],
+  net_expired: [
+    'Your session expired. Sign in again to see the network.',
+    'תוקף ההתחברות פג. יש להתחבר מחדש כדי לראות את הרשת.',
+  ],
+  net_more: ['+{0} more not shown', 'ועוד {0} שאינם מוצגים'],
+  net_prev: ['Previous', 'הקודם'],
+  net_next: ['Next', 'הבא'],
+  net_page: ['Page {0} of {1}', 'עמוד {0} מתוך {1}'],
   net_loading: ['Reading the network…', 'קורא את הרשת…'],
   net_offline_t: ['Network monitor offline', 'ניטור הרשת לא מחובר'],
   net_offline_b: [

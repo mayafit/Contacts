@@ -39,8 +39,8 @@ const Window: React.FC<{
           <p className="nmuted">{t('net_outages_none')}</p>
         ) : (
           <ul className="nlist">
-            {[...(data.outages ?? [])].reverse().map((o) => (
-              <li key={o.from}>
+            {[...(data.outages ?? [])].reverse().map((o, i) => (
+              <li key={`${o.from}-${i}`}>
                 <span>{when(o.from, lang)}</span>
                 <span className="num">
                   {duration(o.seconds)}
@@ -74,4 +74,4 @@ const StabilityPanel: React.FC<{
   </section>
 );
 
-export default StabilityPanel;
+export default React.memo(StabilityPanel);

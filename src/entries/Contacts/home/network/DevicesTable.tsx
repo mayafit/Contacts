@@ -8,6 +8,9 @@ import type { HomeLang, Translate } from '../strings';
 import { DASH, deviceName, kindLabel, when } from './format';
 import type { NetDevice } from './types';
 
+/** Rows on one page */
+export const PAGE_SIZE = 50;
+
 export interface DeviceFilter {
   search: string;
   online: boolean;
@@ -66,10 +69,18 @@ const DevicesTable: React.FC<Props> = ({ devices, onOpen, t, lang }) => {
     randomized: false,
   });
   const [newestFirst, setNewestFirst] = useState(true);
+  const [page, setPage] = useState(0);
   const rows = useMemo(
     () => filterDevices(devices ?? [], filter, newestFirst),
     [devices, filter, newestFirst],
   );
+  const pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
+  // A list that shrank since the page was chosen shows its last page
+  const current = Math.min(page, pages - 1);
+  const change = (next: Partial<DeviceFilter>): void => {
+    setPage(0);
+    setFilter((f) => ({ ...f, ...next }));
+  };
 
   return (
     <section className="npanel" aria-label={t('net_devices_h')}>
@@ -81,7 +92,7 @@ const DevicesTable: React.FC<Props> = ({ devices, onOpen, t, lang }) => {
           aria-label={t('net_search')}
           placeholder={t('net_search')}
           value={filter.search}
-          onChange={(e) => setFilter((f) => ({ ...f, search: e.target.value }))}
+          onChange={(e) => change({ search: e.target.value })}
         />
         {TOGGLES.map(([key, label]) => (
           <button
@@ -89,7 +100,7 @@ const DevicesTable: React.FC<Props> = ({ devices, onOpen, t, lang }) => {
             type="button"
             className="nbtn"
             aria-pressed={filter[key]}
-            onClick={() => setFilter((f) => ({ ...f, [key]: !f[key] }))}
+            onClick={() => change({ [key]: !filter[key] })}
           >
             {t(label)}
           </button>
@@ -116,8 +127,8 @@ const DevicesTable: React.FC<Props> = ({ devices, onOpen, t, lang }) => {
               </tr>
             </thead>
             <tbody>
-              {rows.map((d, i) => (
-                <tr key={d.mac ?? i} onClick={() => onOpen(d)}>
+              {rows.slice(current * PAGE_SIZE, (current + 1) * PAGE_SIZE).map((d, i) => (
+                <tr key={`${d.mac}-${i}`} onClick={() => onOpen(d)}>
                   <th scope="row">
                     <button
                       type="button"
@@ -148,8 +159,29 @@ const DevicesTable: React.FC<Props> = ({ devices, onOpen, t, lang }) => {
           </table>
         </div>
       )}
+      {pages > 1 && (
+        <div className="nrow">
+          <button
+            type="button"
+            className="nbtn"
+            disabled={current === 0}
+            onClick={() => setPage(current - 1)}
+          >
+            {t('net_prev')}
+          </button>
+          <span className="nmuted">{t('net_page', current + 1, pages)}</span>
+          <button
+            type="button"
+            className="nbtn"
+            disabled={current >= pages - 1}
+            onClick={() => setPage(current + 1)}
+          >
+            {t('net_next')}
+          </button>
+        </div>
+      )}
     </section>
   );
 };
 
-export default DevicesTable;
+export default React.memo(DevicesTable);

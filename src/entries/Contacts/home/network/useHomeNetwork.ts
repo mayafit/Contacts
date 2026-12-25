@@ -25,8 +25,11 @@ export const MAX_BACKOFF_MS = 60000;
 /** Five minutes of 3 s samples */
 export const MAX_SAMPLES = 100;
 
-/** 'off': the view is not turned on (404); 'offline': the monitor cannot be reached */
-export type NetStatus = 'loading' | 'ok' | 'offline' | 'off';
+/**
+ * 'off': the view is not turned on (404); 'expired': the session ended (401);
+ * 'offline': the monitor cannot be reached
+ */
+export type NetStatus = 'loading' | 'ok' | 'offline' | 'off' | 'expired';
 
 export interface NetSample {
   at: number;
@@ -36,7 +39,8 @@ export interface NetSample {
 
 /**
  * Runs `load` now and then `intervalMs` after it ends, only while the document is visible.
- * A rejection doubles the wait (up to MAX_BACKOFF_MS, never under the interval).
+ * A rejection doubles the wait (up to MAX_BACKOFF_MS, never under the interval); a 401
+ * or 404 goes straight to the longest wait.
  * @param load - Loader that rejects on failure
  * @param intervalMs - Wait after a success
  * @param enabled - False stops everything
@@ -70,16 +74,19 @@ export const useBackoffPolling = (
         return;
       }
       running = true;
+      let slow = false;
       try {
         await loadRef.current();
         failures = 0;
-      } catch {
+      } catch (err) {
         failures += 1;
+        slow = err instanceof ApiRequestError && (err.status === 401 || err.status === 404);
       }
       running = false;
       if (!stopped && !hidden()) {
         clear();
-        const wait = Math.min(intervalMs * 2 ** failures, Math.max(MAX_BACKOFF_MS, intervalMs));
+        const longest = Math.max(MAX_BACKOFF_MS, intervalMs);
+        const wait = slow ? longest : Math.min(intervalMs * 2 ** failures, longest);
         timer = setTimeout(() => void tick(), wait);
       }
     };
@@ -130,31 +137,33 @@ export const useHomeNetwork = (detail: boolean): HomeNetwork => {
   const [week, setWeek] = useState<NetStability | null>(null);
   const [wan, setWan] = useState<NetTimeseries | null>(null);
   const [latency, setLatency] = useState<NetTimeseries | null>(null);
-  const on = status !== 'off';
+  const on = status !== 'off' && status !== 'expired';
+  const lastSample = useRef<string | null>(null);
 
   const loadLive = useCallback(async (): Promise<void> => {
     try {
       const next = await backendApiClient.homeNetworkLive();
-      const at = Date.parse(next.generatedAt ?? '') || Date.now();
       setLive(next);
       setStatus('ok');
-      setSamples((all) =>
-        all.length > 0 && all[all.length - 1].at >= at
-          ? all
-          : [...all, { at, rxBps: next.wan.rxBps, txBps: next.wan.txBps }].slice(-MAX_SAMPLES),
-      );
+      // The same answer again (the server caches it) is one sample; the sensor's clock is not trusted
+      if (next.generatedAt === null || next.generatedAt !== lastSample.current) {
+        lastSample.current = next.generatedAt;
+        const sample = { at: Date.now(), rxBps: next.wan.rxBps, txBps: next.wan.txBps };
+        setSamples((all) => [...all, sample].slice(-MAX_SAMPLES));
+      }
     } catch (err) {
       const httpStatus = err instanceof ApiRequestError ? err.status : 0;
       logger.warn(
         { context: 'Contacts/home/network', metadata: { status: httpStatus } },
         'Network live failed',
       );
-      setStatus(httpStatus === 404 ? 'off' : 'offline');
+      setStatus(httpStatus === 404 ? 'off' : httpStatus === 401 ? 'expired' : 'offline');
       throw err;
     }
   }, []);
 
-  useBackoffPolling(loadLive, LIVE_POLL_MS, on);
+  // Live keeps asking (slowly after a 401 or 404), so the view comes back by itself
+  useBackoffPolling(loadLive, LIVE_POLL_MS, true);
   // The other feeds keep their last value on failure; the live feed says the monitor is offline
   useBackoffPolling(
     async () => setSummary(await backendApiClient.homeNetworkSummary()),

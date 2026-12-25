@@ -5,6 +5,7 @@
  */
 using System.Globalization;
 using System.Net;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.Logging;
@@ -119,7 +120,9 @@ public class HomeNetworkClient
 
     private static NetEvent Event(NetEvent e) => e with { Message = Cut(e.Message, MaxMessageLength) };
 
-    private static string? Cut(string? text, int max) => text != null && text.Length > max ? text[..max] : text;
+    /// <summary>At most <paramref name="max"/> characters, never ending in half a surrogate pair</summary>
+    private static string? Cut(string? text, int max) =>
+        text == null || text.Length <= max ? text : text[..(char.IsHighSurrogate(text[max - 1]) ? max - 1 : max)];
 
     private static List<T> Take<T>(IEnumerable<T>? items, int max) =>
         items == null ? new List<T>() : items.Where(i => i != null).Take(max).ToList();
@@ -127,17 +130,15 @@ public class HomeNetworkClient
     private static List<int> Ports(IReadOnlyList<int>? ports) =>
         ports == null ? new List<int>() : ports.Where(p => p is > 0 and < 65536).Take(64).ToList();
 
-    private async Task<T> GetAsync<T>(string path, TimeSpan ttl, Func<T, T?> trim, CancellationToken ct, bool notFound = false)
-        where T : class
-    {
-        if (_cache.Get<T>(path) is { } cached)
-        {
-            return cached;
-        }
+    private Task<T> GetAsync<T>(string path, TimeSpan ttl, Func<T, T?> trim, CancellationToken ct, bool notFound = false)
+        where T : class =>
+        _cache.GetOrLoadAsync(path, ttl, () => FetchAsync(path, trim, notFound), ct);
 
+    private async Task<T> FetchAsync<T>(string path, Func<T, T?> trim, bool notFound) where T : class
+    {
         try
         {
-            using var response = await _http.GetAsync(path, ct);
+            using var response = await _http.GetAsync(path);
             if (notFound && response.StatusCode == HttpStatusCode.NotFound)
             {
                 throw new HomeNotFoundException();
@@ -148,13 +149,11 @@ public class HomeNetworkClient
                 throw Unavailable($"HTTP {(int)response.StatusCode}");
             }
 
-            await using var body = await response.Content.ReadAsStreamAsync(ct);
-            var parsed = await JsonSerializer.DeserializeAsync<T>(body, Json, ct);
-            var value = (parsed == null ? null : trim(parsed)) ?? throw Unavailable("incomplete answer");
-            _cache.Set(path, value, ttl);
-            return value;
+            await using var body = await response.Content.ReadAsStreamAsync();
+            var parsed = await JsonSerializer.DeserializeAsync<T>(body, Json);
+            return (parsed == null ? null : trim(parsed)) ?? throw Unavailable("incomplete answer");
         }
-        catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
+        catch (OperationCanceledException ex)
         {
             throw Unavailable("timeout", ex);
         }
@@ -178,26 +177,31 @@ public class HomeNetworkClient
         return new HomeNetworkUnavailableException(reason, inner);
     }
 
-    /// <summary>Control characters and the bidirectional overrides that can disguise a name</summary>
-    private static bool Unwanted(char c) => char.IsControl(c) || c is (>= '\u202A' and <= '\u202E') or (>= '\u2066' and <= '\u2069');
+    /// <summary>Controls, invisible format characters (bidi overrides among them) and line separators</summary>
+    private static bool Unwanted(Rune r) => Rune.GetUnicodeCategory(r) is UnicodeCategory.Control or UnicodeCategory.Format
+        or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator;
 
-    /// <summary>Cuts every string read from the collector and drops unwanted characters</summary>
+    private static string Clean(string text)
+    {
+        var clean = new StringBuilder(text.Length);
+        foreach (var rune in text.EnumerateRunes())
+        {
+            if (!Unwanted(rune))
+            {
+                clean.Append(rune.ToString());
+            }
+        }
+
+        return clean.ToString();
+    }
+
+    /// <summary>Cleans and cuts every string read from the collector</summary>
     private sealed class BoundedStringConverter : JsonConverter<string>
     {
         public override string? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
         {
             var text = reader.GetString();
-            if (text == null)
-            {
-                return null;
-            }
-
-            if (text.Length > MaxStringLength)
-            {
-                text = text[..MaxStringLength];
-            }
-
-            return text.Any(Unwanted) ? new string(text.Where(c => !Unwanted(c)).ToArray()) : text;
+            return text == null ? null : Cut(Clean(text), MaxStringLength);
         }
 
         public override void Write(Utf8JsonWriter writer, string value, JsonSerializerOptions options) => writer.WriteStringValue(value);

@@ -10,6 +10,9 @@ export const MAP = { width: 1000, height: 720, cx: 500, cy: 450 } as const;
 export const INTERNET = { x: 500, y: 50 } as const;
 export const GATEWAY = { x: 500, y: 150 } as const;
 
+/** The most devices drawn */
+export const MAX_NODES = 64;
+
 /** Degrees clockwise from the top that no device uses, on each side */
 const TOP_GAP = 35;
 
@@ -53,23 +56,33 @@ export const criticalTargets = (events: NetEvent[], nowMs: number): Set<string> 
 };
 
 /**
- * Places the devices.
+ * Places the online devices, at most MAX_NODES; mesh, critical and new ones are kept first.
  * @param devices - All devices
  * @param hit - From criticalTargets
- * @returns Nodes and one label per kind
+ * @returns Nodes, one label per kind, and how many online devices were left out
  */
 export const layout = (
   devices: NetDevice[],
   hit: ReadonlySet<string>,
-): { nodes: MapNode[]; labels: KindLabel[] } => {
+): { nodes: MapNode[]; labels: KindLabel[]; more: number } => {
   const node = (device: NetDevice, p: { x: number; y: number }, mesh: boolean): MapNode => ({
     device,
     ...p,
     mesh,
     critical: (!!device.mac && hit.has(device.mac)) || (!!device.ip && hit.has(device.ip)),
   });
-  const mesh = devices.filter((d) => d.kind === 'router/mesh');
-  const rest = devices
+  const rank = (d: NetDevice): number =>
+    d.kind === 'router/mesh'
+      ? 0
+      : (d.mac && hit.has(d.mac)) || (d.ip && hit.has(d.ip))
+        ? 1
+        : d.status === 'new'
+          ? 2
+          : 3;
+  const online = devices.filter((d) => d.online).sort((a, b) => rank(a) - rank(b));
+  const shown = online.slice(0, MAX_NODES);
+  const mesh = shown.filter((d) => d.kind === 'router/mesh');
+  const rest = shown
     .filter((d) => d.kind !== 'router/mesh')
     .sort(
       (a, b) =>
@@ -89,7 +102,7 @@ export const layout = (
       first = i + 1;
     }
   });
-  return { nodes, labels };
+  return { nodes, labels, more: online.length - shown.length };
 };
 
 /**

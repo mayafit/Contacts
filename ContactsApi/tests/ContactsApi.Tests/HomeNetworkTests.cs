@@ -13,13 +13,14 @@ public sealed class FakeCollector : HttpMessageHandler
     public string Body { get; set; } = "{}";
     public HttpStatusCode Status { get; set; } = HttpStatusCode.OK;
     public Exception? Throw { get; set; }
+    public TaskCompletionSource? Gate { get; set; }
     public List<string> Requests { get; } = new();
 
     public const string Live =
         "{\"generatedAt\":\"2026-12-25T10:00:00Z\",\"internet\":{\"up\":true,\"rttMs\":{\"gateway\":2.5,\"isp\":null},\"lossPct\":0,\"jitterMs\":1}," +
         "\"wan\":{\"rxBps\":1000000,\"txBps\":5,\"linkUp\":true},\"devicesOnline\":7,\"alertsOpen\":1,\"lastEvent\":null,\"secret\":\"x\"}";
 
-    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         Requests.Add(request.RequestUri!.PathAndQuery);
         if (Throw != null)
@@ -27,7 +28,12 @@ public sealed class FakeCollector : HttpMessageHandler
             throw Throw;
         }
 
-        return Task.FromResult(new HttpResponseMessage(Status) { Content = new StringContent(Body, Encoding.UTF8, "application/json") });
+        if (Gate != null)
+        {
+            await Gate.Task;
+        }
+
+        return new HttpResponseMessage(Status) { Content = new StringContent(Body, Encoding.UTF8, "application/json") };
     }
 }
 
@@ -62,6 +68,32 @@ public class HomeNetworkClientTests
         Assert.Equal(HomeNetworkClient.MaxNameLength, device.Name!.Length);
         Assert.DoesNotContain('\u0007', device.Name);
         Assert.Equal(64, device.OpenPorts!.Count);
+    }
+
+    [Fact]
+    public async Task A_cut_never_splits_a_surrogate_pair_and_invisible_characters_go()
+    {
+        // The pair straddles the 60th character; U+200B, U+2028 and the tag U+E0041 are invisible
+        var name = new string('x', HomeNetworkClient.MaxNameLength - 1) + "\U0001F600tail";
+        var collector = new FakeCollector
+        {
+            Body = JsonSerializer.Serialize(new[] { new { mac = "a\u200Bb\u2028c\U000E0041d", name } })
+        };
+        var device = Assert.Single(await Client(collector).GetDevicesAsync());
+        Assert.Equal("abcd", device.Mac);
+        Assert.Equal(new string('x', HomeNetworkClient.MaxNameLength - 1), device.Name);
+    }
+
+    [Fact]
+    public async Task Concurrent_misses_share_one_call()
+    {
+        var collector = new FakeCollector { Body = FakeCollector.Live, Gate = new TaskCompletionSource() };
+        var client = Client(collector);
+        var first = client.GetLiveAsync();
+        var second = client.GetLiveAsync();
+        collector.Gate.SetResult();
+        Assert.Same(await first, await second);
+        Assert.Single(collector.Requests);
     }
 
     [Fact]

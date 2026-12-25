@@ -4,7 +4,7 @@
  * @module Contacts/home/network/NetworkPage
  */
 
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import { Box, GlobalStyles } from '@mui/material';
 import { Link } from 'react-router';
 import { useHomeUi } from '../useHomeUi';
@@ -17,7 +17,8 @@ import { NET_CSS } from './networkStyles';
 import StabilityPanel from './StabilityPanel';
 import TopologyMap from './TopologyMap';
 import { useHomeNetwork } from './useHomeNetwork';
-import type { NetDevice } from './types';
+import { flowSeconds } from './topology';
+import type { NetDevice, NetEvent } from './types';
 
 const CYAN = '#22d3ee';
 const TEAL = '#2dd4bf';
@@ -25,6 +26,10 @@ const VIOLET = '#a78bfa';
 const AMBER = '#fbbf24';
 
 const rate = (v: number): string => mbps(v);
+
+// One empty list each, so the memoized parts are not redrawn while there is no data
+const NO_DEVICES: NetDevice[] = [];
+const NO_EVENTS: NetEvent[] = [];
 
 /**
  * The page.
@@ -40,6 +45,10 @@ const NetworkPage: React.FC = () => {
     [net.devices, openMac],
   );
   const up = live?.internet.up;
+  const openDevice = useCallback((d: NetDevice) => setOpenMac(d.mac), []);
+  const closeDevice = useCallback(() => setOpenMac(null), []);
+  // Rounded, so the map is redrawn only when the flow visibly changes speed
+  const flow = flowSeconds((live?.wan.rxBps ?? 0) + (live?.wan.txBps ?? 0)).toFixed(1);
   const throughput = (
     label: string,
     rx: (number | null | undefined)[],
@@ -82,6 +91,11 @@ const NetworkPage: React.FC = () => {
                 <b>{t('net_offline_t')}</b> {t('net_offline_b')} {live ? t('net_stale') : ''}
               </p>
             )}
+            {status === 'expired' && (
+              <p className="nbanner" role="alert">
+                {t('net_expired')}
+              </p>
+            )}
             {status === 'loading' && <p role="status">{t('net_loading')}</p>}
             {live && (
               <dl className="nkpis">
@@ -121,9 +135,9 @@ const NetworkPage: React.FC = () => {
             <section className="npanel" aria-label={t('net_topology')}>
               <h2 className="net-h">{t('net_topology')}</h2>
               <TopologyMap
-                devices={net.devices ?? []}
-                events={net.events ?? []}
-                bps={(live?.wan.rxBps ?? 0) + (live?.wan.txBps ?? 0)}
+                devices={net.devices ?? NO_DEVICES}
+                events={net.events ?? NO_EVENTS}
+                seconds={flow}
                 up={up !== false}
                 t={t}
               />
@@ -162,17 +176,12 @@ const NetworkPage: React.FC = () => {
               />
             </section>
             <StabilityPanel day={net.day} week={net.week} t={t} lang={lang} />
-            <DevicesTable
-              devices={net.devices}
-              onOpen={(d: NetDevice) => setOpenMac(d.mac)}
-              t={t}
-              lang={lang}
-            />
+            <DevicesTable devices={net.devices} onOpen={openDevice} t={t} lang={lang} />
             <EventsFeed events={net.events} t={t} lang={lang} />
           </main>
         )}
       </div>
-      <DeviceDrawer device={opened} onClose={() => setOpenMac(null)} t={t} lang={lang} dir={dir} />
+      <DeviceDrawer device={opened} onClose={closeDevice} t={t} lang={lang} dir={dir} />
     </Box>
   );
 };

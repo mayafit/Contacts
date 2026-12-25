@@ -13,7 +13,7 @@ import DevicesTable, { filterDevices } from '../DevicesTable';
 import { duration, eventLabel, mbps, millis, percent, presence } from '../format';
 import NetworkCard from '../NetworkCard';
 import NetworkPage from '../NetworkPage';
-import { criticalTargets, layout } from '../topology';
+import { criticalTargets, layout, MAX_NODES } from '../topology';
 import { LIVE_POLL_MS, MAX_SAMPLES, useHomeNetwork } from '../useHomeNetwork';
 import type { NetDevice, NetLive } from '../types';
 
@@ -58,9 +58,6 @@ const live = (): NetLive => ({
     rxBps: 13_000_000,
     txBps: 900_000,
     linkUp: true,
-    linkMaxDownBps: 8e6,
-    linkMaxUpBps: 4e6,
-    connectionUptimeS: 2.2e8,
   },
   devicesOnline: 17,
   alertsOpen: 0,
@@ -151,13 +148,36 @@ describe('useHomeNetwork', () => {
     expect(client.homeNetworkLive).toHaveBeenCalledTimes(3);
   });
 
-  it('stops for good on 404', async () => {
+  it('asks again only every minute after a 404, and comes back by itself', async () => {
     client.homeNetworkLive.mockRejectedValue(fail(404));
     const { result } = renderHook(() => useHomeNetwork(false));
     await advance(0);
     expect(result.current.status).toBe('off');
-    await advance(300_000);
+    await advance(59_999);
     expect(client.homeNetworkLive).toHaveBeenCalledTimes(1);
+    client.homeNetworkLive.mockImplementation(async () => live());
+    await advance(1);
+    expect(result.current.status).toBe('ok');
+  });
+
+  it('says the session expired on 401', async () => {
+    client.homeNetworkLive.mockRejectedValue(fail(401));
+    const { result } = renderHook(() => useHomeNetwork(false));
+    await advance(0);
+    expect(result.current.status).toBe('expired');
+  });
+
+  it('counts one sample per answer and stamps it with this browser’s clock', async () => {
+    const same = live();
+    client.homeNetworkLive.mockResolvedValue(same);
+    const { result } = renderHook(() => useHomeNetwork(false));
+    await advance(LIVE_POLL_MS * 3);
+    expect(result.current.samples).toHaveLength(1);
+    // An answer stamped earlier than the last one still counts
+    client.homeNetworkLive.mockResolvedValue({ ...same, generatedAt: '2000-01-01T00:00:00Z' });
+    await advance(LIVE_POLL_MS);
+    expect(result.current.samples).toHaveLength(2);
+    expect(result.current.samples[1].at).toBeGreaterThan(result.current.samples[0].at);
   });
 });
 
@@ -197,7 +217,7 @@ describe('formatting and layout', () => {
     expect(covered).toBeCloseTo(0.75);
   });
 
-  it('places every device and marks recent critical ones', () => {
+  it('places the online devices, caps them and marks recent critical ones', () => {
     const hit = criticalTargets(
       [
         {
@@ -212,10 +232,16 @@ describe('formatting and layout', () => {
       ],
       Date.parse('2026-12-25T12:00:00Z'),
     );
+    const on = { ...phone, online: true };
     const { nodes, labels } = layout(
-      [device({}), phone, device({ mac: 'm', kind: 'router/mesh' })],
+      [device({}), on, device({ mac: 'm', kind: 'router/mesh' })],
       hit,
     );
+    expect(layout([device({}), phone], hit).nodes).toHaveLength(1);
+    const many = Array.from({ length: MAX_NODES + 6 }, (_, i) => device({ mac: `m${i}` }));
+    const capped = layout([...many, on], hit);
+    expect([capped.nodes.length, capped.more]).toEqual([MAX_NODES, 7]);
+    expect(capped.nodes.some((n) => n.device.mac === phone.mac)).toBe(true);
     expect(nodes).toHaveLength(3);
     expect(nodes.filter((n) => n.critical).map((n) => n.device.mac)).toEqual([phone.mac]);
     expect(labels.map((l) => l.kind)).toEqual(['phone', 'tv']);
@@ -233,11 +259,10 @@ describe('NetworkCard', () => {
     return view;
   };
 
-  it('shows throughput, the line and the alerts, without the router’s wrong link values', async () => {
+  it('shows throughput, the line and the alerts', async () => {
     const { container } = await card();
     expect(container.textContent).toContain('13.0 Mbit/s');
     expect(container.textContent).toContain('13.4 ms');
-    expect(container.textContent).not.toContain('8.0 Mbit/s');
     expect(screen.getByTestId('net-alerts')).toHaveTextContent('Open alerts: 3 · 1 critical');
     expect(screen.getByTestId('net-alerts')).toHaveClass('crit');
     expect(screen.getByRole('link', { name: 'Open full view' })).toHaveAttribute(
@@ -319,6 +344,15 @@ describe('DevicesTable', () => {
     expect(filterDevices(all, { ...none, online: true }, true)).toHaveLength(1);
     expect(filterDevices(all, { ...none, isNew: true, randomized: true }, true)).toEqual([phone]);
     expect(filterDevices(all, { ...none, search: 'סלון' }, true)).toHaveLength(1);
+  });
+
+  it('shows 50 rows a page', () => {
+    const many = Array.from({ length: 60 }, (_, i) => device({ mac: `m${i}`, name: `d${i}` }));
+    render(<DevicesTable devices={many} onOpen={jest.fn()} t={t} lang="en" />);
+    expect(screen.getAllByRole('row')).toHaveLength(51);
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    expect(screen.getAllByRole('row')).toHaveLength(11);
+    expect(screen.getByText('Page 2 of 2')).toBeInTheDocument();
   });
 
   it('filters from the controls and opens a device', () => {

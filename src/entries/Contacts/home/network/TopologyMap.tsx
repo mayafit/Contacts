@@ -6,22 +6,14 @@
 import React, { useMemo, useState } from 'react';
 import type { Translate } from '../strings';
 import { DASH, deviceName, kindLabel } from './format';
-import {
-  criticalTargets,
-  flowSeconds,
-  GATEWAY,
-  INTERNET,
-  layout,
-  MAP,
-  type MapNode,
-} from './topology';
+import { criticalTargets, GATEWAY, INTERNET, layout, MAP, type MapNode } from './topology';
 import type { NetDevice, NetEvent } from './types';
 
 interface Props {
   devices: NetDevice[];
   events: NetEvent[];
-  /** Current WAN rate, down plus up */
-  bps: number;
+  /** Seconds one dash of the uplink takes */
+  seconds: string;
   up: boolean;
   t: Translate;
 }
@@ -41,21 +33,21 @@ const stateClass = (n: MapNode): string =>
  * The map and the details of the chosen node.
  * @returns Figure
  */
-const TopologyMap: React.FC<Props> = ({ devices, events, bps, up, t }) => {
+const TopologyMap: React.FC<Props> = ({ devices, events, seconds, up, t }) => {
   const [chosen, setChosen] = useState<string | null>(null);
-  const { nodes, labels } = useMemo(
+  const { nodes, labels, more } = useMemo(
     () => layout(devices, criticalTargets(events, Date.now())),
     [devices, events],
   );
   const sel = nodes.find((n) => n.device.mac === chosen)?.device;
-  const flow = { animationDuration: `${flowSeconds(bps).toFixed(2)}s` };
+  const flow = { animationDuration: `${seconds}s` };
 
   return (
     <figure className="nmap">
       <svg viewBox={`0 0 ${MAP.width} ${MAP.height}`} role="group" aria-label={t('net_topology')}>
         {nodes.map((n, i) => (
           <line
-            key={`l${n.device.mac ?? i}`}
+            key={`l${n.device.mac}-${i}`}
             className={`nlink${n.device.online ? ' on' : ''}`}
             x1={MAP.cx}
             y1={MAP.cy}
@@ -93,14 +85,14 @@ const TopologyMap: React.FC<Props> = ({ devices, events, bps, up, t }) => {
             {t('net_hub')}
           </text>
         </g>
-        {labels.map((l) => (
-          <text key={l.kind} className="nkind" textAnchor="middle" x={l.x} y={l.y}>
+        {labels.map((l, i) => (
+          <text key={`${l.kind}-${i}`} className="nkind" textAnchor="middle" x={l.x} y={l.y}>
             {kindLabel(t, l.kind)}
           </text>
         ))}
         {nodes.map((n, i) => (
           <g
-            key={n.device.mac ?? i}
+            key={`${n.device.mac}-${i}`}
             className={stateClass(n)}
             role="button"
             tabIndex={0}
@@ -121,6 +113,7 @@ const TopologyMap: React.FC<Props> = ({ devices, events, bps, up, t }) => {
           </g>
         ))}
       </svg>
+      {more > 0 && <p className="nmuted">{t('net_more', more)}</p>}
       <figcaption aria-live="polite" className="ninfo">
         {sel ? (
           <>
@@ -140,4 +133,4 @@ const TopologyMap: React.FC<Props> = ({ devices, events, bps, up, t }) => {
   );
 };
 
-export default TopologyMap;
+export default React.memo(TopologyMap);

@@ -62,7 +62,14 @@ public static class HomeRegistration
         services.AddSingleton(network);
         services.AddSingleton(sp => new HomeNetworkCache(sp.GetRequiredService<TimeProvider>()));
         services.AddHttpClient<HomeNetworkClient>(c => HomeNetworkClient.Configure(c, network))
-            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = false });
+            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+            {
+                AllowAutoRedirect = false,
+                UseProxy = false,
+                // The collector allows 4 connections per source and closes each after 5 s
+                MaxConnectionsPerServer = 2,
+                PooledConnectionIdleTimeout = TimeSpan.FromSeconds(4)
+            });
         return services;
     }
 }
