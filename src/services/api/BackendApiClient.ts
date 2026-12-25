@@ -56,6 +56,16 @@ export type AtlasIngest = Omit<ParsedData, 'source'> & {
   fileName?: string | null;
 };
 import { logger } from '../../shared/logger';
+import type {
+  NetDevice,
+  NetEvent,
+  NetHistory,
+  NetLive,
+  NetMetric,
+  NetStability,
+  NetSummary,
+  NetTimeseries,
+} from '../../entries/Contacts/home/network/types';
 
 const API_BASE_URL = process.env.REACT_APP_API_BASE_URL || 'http://localhost:5000/api';
 
@@ -944,6 +954,57 @@ export class BackendApiClient {
   /** Address of the live Server-Sent Events stream, for EventSource */
   homeLiveUrl(): string {
     return `${this.baseUrl}/home/v2/live`;
+  }
+
+  // ===================================
+  // Home network (read-only view of the monitor, /api/home/network)
+  // ===================================
+
+  /** GET one network endpoint; a failure is an ApiRequestError with the HTTP status */
+  private async network<T>(path: string): Promise<T> {
+    return unwrap(await this.request<T>(`/home/network/${path}`), 'Network request failed');
+  }
+
+  /** The fast payload, for polling every few seconds */
+  homeNetworkLive(): Promise<NetLive> {
+    return this.network<NetLive>('live');
+  }
+
+  /** Internet, devices and alerts overview */
+  homeNetworkSummary(): Promise<NetSummary> {
+    return this.network<NetSummary>('summary');
+  }
+
+  /** Uptime, outages and round trip percentiles of the last `hours` hours (1 to 168) */
+  homeNetworkStability(hours: number): Promise<NetStability> {
+    return this.network<NetStability>(`stability?hours=${Math.trunc(hours)}`);
+  }
+
+  /** Every known device */
+  homeNetworkDevices(): Promise<NetDevice[]> {
+    return this.network<NetDevice[]>('devices');
+  }
+
+  /**
+   * Presence segments of one device.
+   * @param mac - Lower-case, colon separated
+   * @param days - 1 to 30
+   */
+  homeNetworkHistory(mac: string, days: number): Promise<NetHistory> {
+    return this.network<NetHistory>(
+      `devices/${encodeURIComponent(mac)}/history?days=${Math.trunc(days)}`,
+    );
+  }
+
+  /** Recent events, newest first */
+  homeNetworkEvents(limit = 50, since?: string): Promise<NetEvent[]> {
+    const after = since ? `&since=${encodeURIComponent(since)}` : '';
+    return this.network<NetEvent[]>(`events?limit=${Math.trunc(limit)}${after}`);
+  }
+
+  /** 5-minute buckets of one metric over the last `hours` hours */
+  homeNetworkTimeseries(metric: NetMetric, hours: number): Promise<NetTimeseries> {
+    return this.network<NetTimeseries>(`timeseries?metric=${metric}&hours=${Math.trunc(hours)}`);
   }
 
   // ===================================

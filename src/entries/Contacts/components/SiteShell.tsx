@@ -19,6 +19,7 @@ import SignedOutHome from './SignedOutHome';
 import { ContactsWorkspace } from './ContactsHome';
 import AtlasHome from '../atlas/AtlasHome';
 import HomePage from '../home/HomePage';
+import NetworkPage from '../home/network/NetworkPage';
 import SettingsPage from '../settings/SettingsPage';
 import { tokens } from '../theme/contactsTheme';
 import { fs } from '../settings/uiSettings';
@@ -140,6 +141,7 @@ const SiteShell: React.FC = () => {
           <Route path="/contacts" element={<ContactsWorkspace />} />
           <Route path="/atlas" element={<AtlasHome />} />
           {homeEnabled && <Route path="/home" element={<HomePage />} />}
+          {homeEnabled && <Route path="/home/network" element={<NetworkPage />} />}
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="*" element={<LastArea areas={areas} />} />
         </Routes>
