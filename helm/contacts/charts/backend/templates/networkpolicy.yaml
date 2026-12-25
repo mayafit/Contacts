@@ -117,6 +117,17 @@ spec:
         - port: 8123
           protocol: TCP
     {{- end }}
+    {{- with .Values.home.network.egressCidrs }}
+    # The home network collector: its one TCP port at the configured addresses only
+    - to:
+        {{- range . }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- end }}
+      ports:
+        - port: {{ $.Values.home.network.port }}
+          protocol: TCP
+    {{- end }}
     - to:
         - ipBlock:
             cidr: 0.0.0.0/0

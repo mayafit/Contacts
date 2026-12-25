@@ -106,3 +106,13 @@ home:
   # Service ClusterIP /32 (raspberry_deployment apps/home-assistant). HA's host nftables
   # guard must also admit the backend's pod CIDR.
   egressCidrs: []
+  # The network view (/api/home/network): read-only calls to the collector (netmon).
+  # Needs home.enabled. Off by default: every endpoint answers 404
+  network:
+    enabled: false
+    # Config only. Empty = the app's default, http://192.168.68.138:9310 (rasp01)
+    baseUrl: ""
+    # Where the collector is, as CIDRs: the backend may reach TCP `port` there.
+    # Empty = no rule rendered, so the backend cannot reach it
+    egressCidrs: []
+    port: 9310

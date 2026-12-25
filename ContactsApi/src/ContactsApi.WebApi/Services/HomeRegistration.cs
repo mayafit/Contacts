@@ -56,6 +56,13 @@ public static class HomeRegistration
         services.AddSingleton<HomeLiveFeed>();
         services.AddHostedService<HomeLiveFeedHost>();
         services.AddSingleton<HomeLiveSessionCheck>();
+
+        // The network view: read-only calls to the collector, at its configured address only
+        var network = configuration.GetSection(HomeNetworkOptions.Section).Get<HomeNetworkOptions>() ?? new HomeNetworkOptions();
+        services.AddSingleton(network);
+        services.AddSingleton(sp => new HomeNetworkCache(sp.GetRequiredService<TimeProvider>()));
+        services.AddHttpClient<HomeNetworkClient>(c => HomeNetworkClient.Configure(c, network))
+            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = false });
         return services;
     }
 }

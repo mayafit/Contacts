@@ -22,6 +22,7 @@ import DeviceSheet from './DeviceSheet';
 import { homeAttention, homeBrief } from './brief';
 import { HOME_CSS } from './homeStyles';
 import { Icon } from './parts';
+import NetworkCard from './network/NetworkCard';
 import { reorderInRoom, restoreDevice } from './prefsOps';
 import Tile from './Tile';
 import type {
@@ -554,6 +555,8 @@ const HomePage: React.FC = () => {
               </div>
             </section>
           </div>
+
+          {data.problem !== 'not_available' && <NetworkCard t={t} />}
 
           <section aria-labelledby="healthH">
             <div className="sec-h">

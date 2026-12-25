@@ -33,6 +33,10 @@ data:
   # comes from Vault (secret/data/contacts) through the agent template
   Home__Enabled: {{ .Values.home.enabled | quote }}
   {{- if .Values.home.enabled }}
+  Home__Network__Enabled: {{ .Values.home.network.enabled | quote }}
+  {{- with .Values.home.network.baseUrl }}
+  Home__Network__BaseUrl: {{ . | quote }}
+  {{- end }}
   {{- with .Values.home.baseUrl }}
   Home__BaseUrl: {{ . | quote }}
   {{- end }}
