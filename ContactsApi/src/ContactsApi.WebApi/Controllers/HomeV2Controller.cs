@@ -201,43 +201,4 @@ public class HomeV2Controller : HomeControllerBase
             : throw new HomeInvalidInputException($"hours must be 1 to {HomeV2Service.MaxHistoryHours}.");
     }
 
-    /// <summary>
-    /// The optional JSON body (at most <paramref name="max"/> bytes, depth 8), read here and not by model
-    /// binding so that a caller who is not an admin gets 404 even with a malformed body
-    /// </summary>
-    private async Task<JsonElement?> ReadJsonAsync(int max)
-    {
-        using var buffer = new MemoryStream();
-        var chunk = new byte[4096];
-        int read;
-        while ((read = await Request.Body.ReadAsync(chunk, HttpContext.RequestAborted)) > 0)
-        {
-            if (buffer.Length + read > max)
-            {
-                throw new HomeInvalidInputException("The body is too large.");
-            }
-
-            buffer.Write(chunk, 0, read);
-        }
-
-        if (buffer.Length == 0)
-        {
-            return null;
-        }
-
-        if (!Request.HasJsonContentType())
-        {
-            throw new HomeInvalidInputException("The body must be JSON (Content-Type: application/json).");
-        }
-
-        try
-        {
-            using var doc = JsonDocument.Parse(buffer.ToArray(), new JsonDocumentOptions { MaxDepth = 8 });
-            return doc.RootElement.Clone();
-        }
-        catch (JsonException)
-        {
-            throw new HomeInvalidInputException("The body is not valid JSON.");
-        }
-    }
 }

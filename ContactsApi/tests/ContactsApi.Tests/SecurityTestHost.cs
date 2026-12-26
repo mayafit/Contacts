@@ -87,6 +87,8 @@ public sealed class SecurityTestHost : IAsyncDisposable
         // validates scoped services at build, so a default in-memory store keeps every host buildable (a test may replace it)
         Microsoft.Extensions.DependencyInjection.Extensions.ServiceCollectionDescriptorExtensions.RemoveAll<ContactsApi.Infrastructure.Home.IHomePrefsStore>(services);
         services.AddSingleton<ContactsApi.Infrastructure.Home.IHomePrefsStore>(new FakePrefsStore());
+        Microsoft.Extensions.DependencyInjection.Extensions.ServiceCollectionDescriptorExtensions.RemoveAll<ContactsApi.Infrastructure.Home.IHomeNetworkPrefsStore>(services);
+        services.AddSingleton<ContactsApi.Infrastructure.Home.IHomeNetworkPrefsStore>(new FakeNetworkPrefsStore());
         extraServices?.Invoke(services);
         services.AddControllers().AddApplicationPart(typeof(AuthController).Assembly);
 

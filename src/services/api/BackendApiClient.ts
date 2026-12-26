@@ -58,10 +58,13 @@ export type AtlasIngest = Omit<ParsedData, 'source'> & {
 import { logger } from '../../shared/logger';
 import type {
   NetDevice,
+  NetDeviceChoice,
+  NetDeviceDetails,
   NetEvent,
   NetHistory,
   NetLive,
   NetMetric,
+  NetSpeedtests,
   NetStability,
   NetSummary,
   NetTimeseries,
@@ -869,7 +872,9 @@ export class BackendApiClient {
    */
   async homeState(includeHidden = false): Promise<HomeStateV2> {
     return unwrap(
-      await this.request<HomeStateV2>(`/home/v2/state${includeHidden ? '?includeHidden=true' : ''}`),
+      await this.request<HomeStateV2>(
+        `/home/v2/state${includeHidden ? '?includeHidden=true' : ''}`,
+      ),
       'Home state failed',
     );
   }
@@ -916,7 +921,9 @@ export class BackendApiClient {
   async homeHistory(entityId: string, hours = 24): Promise<HomeHistory> {
     const h = Math.min(48, Math.max(1, Math.trunc(hours)));
     return unwrap(
-      await this.request<HomeHistory>(`/home/v2/history/${encodeURIComponent(entityId)}?hours=${h}`),
+      await this.request<HomeHistory>(
+        `/home/v2/history/${encodeURIComponent(entityId)}?hours=${h}`,
+      ),
       'Home history failed',
     );
   }
@@ -961,8 +968,11 @@ export class BackendApiClient {
   // ===================================
 
   /** GET one network endpoint; a failure is an ApiRequestError with the HTTP status */
-  private async network<T>(path: string): Promise<T> {
-    return unwrap(await this.request<T>(`/home/network/${path}`), 'Network request failed');
+  private async network<T>(path: string, options?: RequestInit): Promise<T> {
+    return unwrap(
+      await this.request<T>(`/home/network/${path}`, options),
+      'Network request failed',
+    );
   }
 
   /** The fast payload, for polling every few seconds */
@@ -1000,6 +1010,44 @@ export class BackendApiClient {
   homeNetworkEvents(limit = 50, since?: string): Promise<NetEvent[]> {
     const after = since ? `&since=${encodeURIComponent(since)}` : '';
     return this.network<NetEvent[]>(`events?limit=${Math.trunc(limit)}${after}`);
+  }
+
+  /** Ports, services and protocols of one device */
+  homeNetworkDetails(mac: string): Promise<NetDeviceDetails> {
+    return this.network<NetDeviceDetails>(`devices/${encodeURIComponent(mac)}/details`);
+  }
+
+  /** Saves the Owner's name, type and tags of a device; empty values go back to what was detected */
+  homeNetworkSaveDevice(mac: string, choice: NetDeviceChoice): Promise<NetDeviceChoice> {
+    return this.network<NetDeviceChoice>(`devices/${encodeURIComponent(mac)}`, {
+      method: 'PUT',
+      body: JSON.stringify(choice),
+    });
+  }
+
+  /**
+   * Clears alerts.
+   * @param scope - 'event' for this one, 'through' for it and everything older
+   * @param event - The event, by number and time
+   */
+  homeNetworkClear(
+    scope: 'event' | 'through',
+    event: Pick<NetEvent, 'id' | 'at'>,
+  ): Promise<{ cleared: boolean }> {
+    return this.network<{ cleared: boolean }>('alerts/clear', {
+      method: 'POST',
+      body: JSON.stringify({ [scope]: { id: event.id, at: event.at } }),
+    });
+  }
+
+  /** Brings every cleared alert back */
+  homeNetworkRestore(): Promise<{ cleared: boolean }> {
+    return this.network<{ cleared: boolean }>('alerts/cleared', { method: 'DELETE' });
+  }
+
+  /** Speed tests of the last `hours` hours (1 to 720), oldest first */
+  homeNetworkSpeedtests(hours: number): Promise<NetSpeedtests> {
+    return this.network<NetSpeedtests>(`speedtests?hours=${Math.trunc(hours)}`);
   }
 
   /** 5-minute buckets of one metric over the last `hours` hours */

@@ -55,8 +55,8 @@ export const duration = (seconds: number | null | undefined): string => {
   return `${Math.floor(s / 86400)}d ${Math.floor((s % 86400) / 3600)}h`;
 };
 
-/** Date and time, or a dash */
-export const when = (iso: string | null | undefined, lang: HomeLang): string => {
+/** Date and time (with `seconds` too when asked), or a dash */
+export const when = (iso: string | null | undefined, lang: HomeLang, seconds = false): string => {
   const ms = iso ? Date.parse(iso) : NaN;
   return Number.isNaN(ms)
     ? DASH
@@ -65,6 +65,7 @@ export const when = (iso: string | null | undefined, lang: HomeLang): string => 
         month: 'short',
         hour: '2-digit',
         minute: '2-digit',
+        ...(seconds ? { second: '2-digit' } : {}),
       });
 };
 
@@ -85,9 +86,28 @@ const KINDS: Record<string, HomeKey> = {
 export const kindLabel = (t: Translate, kind: string | null): string =>
   t(KINDS[kind ?? ''] ?? 'net_kind_unknown');
 
-/** The device's name, else its vendor, else "Unnamed device" */
-export const deviceName = (t: Translate, d: Pick<NetDevice, 'name' | 'vendor'>): string =>
-  d.name || d.vendor || t('net_unnamed');
+/** The types the Owner can choose */
+export const DEVICE_KINDS = Object.keys(KINDS).filter((k) => k !== 'unknown');
+
+/**
+ * Tags from the text of the form.
+ * @param text - Tags separated by commas
+ * @returns Trimmed, without empty ones and repeats; the server checks the limits
+ */
+export const parseTags = (text: string): string[] => [
+  ...new Set(
+    text
+      .split(/[,،]/)
+      .map((x) => x.trim())
+      .filter(Boolean),
+  ),
+];
+
+/** The Owner's name, else the device's own, else its vendor, else "Unnamed device" */
+export const deviceName = (
+  t: Translate,
+  d: Pick<NetDevice, 'name' | 'vendor' | 'customName'>,
+): string => d.customName || d.name || d.vendor || t('net_unnamed');
 
 const EVENT_TYPES = new Set([
   'new_device',
@@ -104,6 +124,7 @@ const EVENT_TYPES = new Set([
   'upnp_mapping_removed',
   'public_ip_changed',
   'new_open_port',
+  'speed_low',
   'sensor_started',
 ]);
 

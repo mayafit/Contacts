@@ -6,6 +6,7 @@
  */
 
 import type { AttentionItem, BriefSentence } from './brief';
+import { NETWORK_TEXTS } from './network/networkTexts';
 
 /** Supported languages */
 export type HomeLang = 'en' | 'he';
@@ -51,7 +52,6 @@ const L = {
   net_topology: ['Live topology', 'מפת רשת חיה'],
   net_isp: ['ISP gateway', 'נתב הספק'],
   net_hub: ['Home mesh', 'רשת ה-Mesh'],
-  net_node_hint: ['Choose a node to see its details.', 'בחרו צומת כדי לראות פרטים.'],
   net_throughput_live: ['Throughput, last 5 minutes', 'תעבורה, 5 הדקות האחרונות'],
   net_throughput_day: ['Throughput, last 24 hours', 'תעבורה, 24 השעות האחרונות'],
   net_latency_day: ['Latency, last 24 hours (ms)', 'זמן תגובה, 24 השעות האחרונות (ms)'],
@@ -75,7 +75,7 @@ const L = {
   net_outages_none: ['No outages.', 'לא היו ניתוקים.'],
   net_ongoing: ['ongoing', 'עדיין נמשך'],
   net_devices_h: ['Devices', 'מכשירים'],
-  net_search: ['Search by name, IP, MAC or vendor', 'חיפוש לפי שם, IP, MAC או יצרן'],
+  net_search: ['Search by name, tag, IP, MAC or vendor', 'חיפוש לפי שם, תגית, IP, MAC או יצרן'],
   net_f_online: ['Online', 'מחוברים'],
   net_f_new: ['New', 'חדשים'],
   net_f_random: ['Private address', 'כתובת פרטית'],
@@ -129,6 +129,7 @@ const L = {
   net_ev_public_ip_changed: ['Public IP changed', 'כתובת ה-IP הציבורית השתנתה'],
   net_ev_new_open_port: ['New open port', 'פורט פתוח חדש'],
   net_ev_sensor_started: ['Monitor started', 'הניטור הופעל'],
+  ...NETWORK_TEXTS,
   lang_aria: ['Switch language', 'החלפת שפה'],
   theme_aria: ['Switch light or dark theme', 'מעבר בין מצב בהיר לכהה'],
   live_on: ['Live', 'חי'],
@@ -501,7 +502,45 @@ export const conditionLabel = (t: Translate, condition: string): string => {
 };
 
 /** Vacuum and base-station values that have a text (the key is the value in lower case with underscores) */
-const VAC_VALUES = new Set(['segment_cleaning', 'zone_cleaning', 'installed', 'not_installed', 'idle', 'enabled', 'disabled', 'completed', 'charging', 'charging_completed', 'not_charging', 'no_error', 'sleeping', 'paused', 'cleaning', 'returning', 'docked', 'washing', 'drying', 'emptying', 'standby', 'full', 'low', 'error', 'on', 'off', 'wet', 'moist', 'slightly_dry', 'quiet', 'standard', 'strong', 'turbo', 'sweeping', 'mopping', 'sweeping_and_mopping', 'no_warning']);
+const VAC_VALUES = new Set([
+  'segment_cleaning',
+  'zone_cleaning',
+  'installed',
+  'not_installed',
+  'idle',
+  'enabled',
+  'disabled',
+  'completed',
+  'charging',
+  'charging_completed',
+  'not_charging',
+  'no_error',
+  'sleeping',
+  'paused',
+  'cleaning',
+  'returning',
+  'docked',
+  'washing',
+  'drying',
+  'emptying',
+  'standby',
+  'full',
+  'low',
+  'error',
+  'on',
+  'off',
+  'wet',
+  'moist',
+  'slightly_dry',
+  'quiet',
+  'standard',
+  'strong',
+  'turbo',
+  'sweeping',
+  'mopping',
+  'sweeping_and_mopping',
+  'no_warning',
+]);
 
 /**
  * Text of a vacuum or base-station value ("Not installed", "charging_completed").
@@ -510,7 +549,10 @@ const VAC_VALUES = new Set(['segment_cleaning', 'zone_cleaning', 'installed', 'n
  * @returns Translated text, or the value itself when it is not known (show it with dir="auto")
  */
 export const vacuumValueLabel = (t: Translate, value: string): string => {
-  const key = value.trim().toLowerCase().replace(/[\s-]+/g, '_');
+  const key = value
+    .trim()
+    .toLowerCase()
+    .replace(/[\s-]+/g, '_');
   return VAC_VALUES.has(key) ? t(`vs_${key}` as HomeKey) : value;
 };
 
@@ -542,7 +584,9 @@ export const listText = (lang: HomeLang, items: string[]): string => {
     }
   ).ListFormat;
   return ListFormat
-    ? new ListFormat(lang === 'he' ? 'he' : 'en', { style: 'long', type: 'conjunction' }).format(items)
+    ? new ListFormat(lang === 'he' ? 'he' : 'en', { style: 'long', type: 'conjunction' }).format(
+        items,
+      )
     : items.join(', ');
 };
 

@@ -10,8 +10,10 @@ import { ApiRequestError, backendApiClient } from '../../../../services/api/Back
 import { logger } from '../../../../shared/logger';
 import type {
   NetDevice,
+  NetDeviceChoice,
   NetEvent,
   NetLive,
+  NetSpeedtests,
   NetStability,
   NetSummary,
   NetTimeseries,
@@ -20,6 +22,8 @@ import type {
 export const LIVE_POLL_MS = 3000;
 export const EVENTS_POLL_MS = 30000;
 export const SLOW_POLL_MS = 60000;
+/** Tests run once an hour */
+export const SPEED_POLL_MS = 300000;
 /** The longest wait after repeated failures */
 export const MAX_BACKOFF_MS = 60000;
 /** Five minutes of 3 s samples */
@@ -107,6 +111,27 @@ export const useBackoffPolling = (
   }, [enabled, intervalMs]);
 };
 
+/**
+ * A loader whose answers are used only in the order they were asked for, so a poll that
+ * started before a change cannot put the old list back after it.
+ * @param load - Asks the server
+ * @param use - Takes the answer
+ * @returns A stable function that rejects when the request failed
+ */
+const useLatest = <T>(load: () => Promise<T>, use: (value: T) => void): (() => Promise<void>) => {
+  const fns = useRef({ load, use });
+  fns.current = { load, use };
+  const asked = useRef(0);
+  return useCallback(async () => {
+    asked.current += 1;
+    const mine = asked.current;
+    const value = await fns.current.load();
+    if (mine === asked.current) {
+      fns.current.use(value);
+    }
+  }, []);
+};
+
 export interface HomeNetwork {
   status: NetStatus;
   live: NetLive | null;
@@ -119,6 +144,13 @@ export interface HomeNetwork {
   week: NetStability | null;
   wan: NetTimeseries | null;
   latency: NetTimeseries | null;
+  speed: NetSpeedtests | null;
+  /** Saves the Owner's name, type and tags; rejects when it failed */
+  saveDevice: (mac: string, choice: NetDeviceChoice) => Promise<void>;
+  /** Clears one event, or it and everything older; rejects when it failed */
+  clearEvents: (scope: 'event' | 'through', event: NetEvent) => Promise<void>;
+  /** Brings the cleared events back; rejects when it failed */
+  restoreEvents: () => Promise<void>;
 }
 
 /**
@@ -137,6 +169,7 @@ export const useHomeNetwork = (detail: boolean): HomeNetwork => {
   const [week, setWeek] = useState<NetStability | null>(null);
   const [wan, setWan] = useState<NetTimeseries | null>(null);
   const [latency, setLatency] = useState<NetTimeseries | null>(null);
+  const [speed, setSpeed] = useState<NetSpeedtests | null>(null);
   const on = status !== 'off' && status !== 'expired';
   const lastSample = useRef<string | null>(null);
 
@@ -165,19 +198,15 @@ export const useHomeNetwork = (detail: boolean): HomeNetwork => {
   // Live keeps asking (slowly after a 401 or 404), so the view comes back by itself
   useBackoffPolling(loadLive, LIVE_POLL_MS, true);
   // The other feeds keep their last value on failure; the live feed says the monitor is offline
+  const loadSummary = useLatest(() => backendApiClient.homeNetworkSummary(), setSummary);
+  const loadDevices = useLatest(() => backendApiClient.homeNetworkDevices(), setDevices);
+  const loadEvents = useLatest(() => backendApiClient.homeNetworkEvents(200), setEvents);
+  useBackoffPolling(loadSummary, EVENTS_POLL_MS, on);
+  useBackoffPolling(loadDevices, SLOW_POLL_MS, on);
+  useBackoffPolling(loadEvents, EVENTS_POLL_MS, on && detail);
   useBackoffPolling(
-    async () => setSummary(await backendApiClient.homeNetworkSummary()),
-    EVENTS_POLL_MS,
-    on,
-  );
-  useBackoffPolling(
-    async () => setDevices(await backendApiClient.homeNetworkDevices()),
-    SLOW_POLL_MS,
-    on,
-  );
-  useBackoffPolling(
-    async () => setEvents(await backendApiClient.homeNetworkEvents(100)),
-    EVENTS_POLL_MS,
+    async () => setSpeed(await backendApiClient.homeNetworkSpeedtests(168)),
+    SPEED_POLL_MS,
     on && detail,
   );
   useBackoffPolling(
@@ -205,5 +234,43 @@ export const useHomeNetwork = (detail: boolean): HomeNetwork => {
     on && detail,
   );
 
-  return { status, live, samples, summary, devices, events, day, week, wan, latency };
+  // The change itself decides success; a failed reload is repaired by the next poll
+  const saveDevice = useCallback(
+    async (mac: string, choice: NetDeviceChoice): Promise<void> => {
+      await backendApiClient.homeNetworkSaveDevice(mac, choice);
+      await loadDevices().catch(() => undefined);
+    },
+    [loadDevices],
+  );
+  const reloadAlerts = useCallback(async (): Promise<void> => {
+    await Promise.allSettled([loadEvents(), loadSummary()]);
+  }, [loadEvents, loadSummary]);
+  const clearEvents = useCallback(
+    async (scope: 'event' | 'through', event: NetEvent): Promise<void> => {
+      await backendApiClient.homeNetworkClear(scope, event);
+      await reloadAlerts();
+    },
+    [reloadAlerts],
+  );
+  const restoreEvents = useCallback(async (): Promise<void> => {
+    await backendApiClient.homeNetworkRestore();
+    await reloadAlerts();
+  }, [reloadAlerts]);
+
+  return {
+    status,
+    live,
+    samples,
+    summary,
+    devices,
+    events,
+    day,
+    week,
+    wan,
+    latency,
+    speed,
+    saveDevice,
+    clearEvents,
+    restoreEvents,
+  };
 };

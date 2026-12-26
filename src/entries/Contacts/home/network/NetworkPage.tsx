@@ -14,6 +14,7 @@ import EventsFeed from './EventsFeed';
 import { mbps, millis, percent } from './format';
 import LineChart from './LineChart';
 import { NET_CSS } from './networkStyles';
+import QualityPanel from './QualityPanel';
 import StabilityPanel from './StabilityPanel';
 import TopologyMap from './TopologyMap';
 import { useHomeNetwork } from './useHomeNetwork';
@@ -51,12 +52,17 @@ const NetworkPage: React.FC = () => {
   const flow = flowSeconds((live?.wan.rxBps ?? 0) + (live?.wan.txBps ?? 0)).toFixed(1);
   const throughput = (
     label: string,
+    times: (string | null)[],
     rx: (number | null | undefined)[],
     tx: (number | null | undefined)[],
+    fine = false,
   ) => (
     <LineChart
       title={label}
       t={t}
+      lang={lang}
+      times={times}
+      fine={fine}
       format={(v) => `${rate(v)} ${t('net_mbps')}`}
       series={[
         { label: t('net_down'), color: CYAN, values: rx },
@@ -139,20 +145,25 @@ const NetworkPage: React.FC = () => {
                 events={net.events ?? NO_EVENTS}
                 seconds={flow}
                 up={up !== false}
+                onOpen={openDevice}
                 t={t}
+                lang={lang}
               />
             </section>
             <div className="ncols">
               <section className="npanel">
                 {throughput(
                   t('net_throughput_live'),
+                  net.samples.map((s) => new Date(s.at).toISOString()),
                   net.samples.map((s) => s.rxBps),
                   net.samples.map((s) => s.txBps),
+                  true,
                 )}
               </section>
               <section className="npanel">
                 {throughput(
                   t('net_throughput_day'),
+                  day.map((p) => p.t),
                   day.map((p) => p.rxBps),
                   day.map((p) => p.txBps),
                 )}
@@ -162,6 +173,8 @@ const NetworkPage: React.FC = () => {
               <LineChart
                 title={t('net_latency_day')}
                 t={t}
+                lang={lang}
+                times={latency.map((p) => p.t)}
                 format={(v) => millis(v)}
                 series={[
                   { label: t('net_t_gateway'), color: TEAL, values: latency.map((p) => p.gateway) },
@@ -175,13 +188,29 @@ const NetworkPage: React.FC = () => {
                 ]}
               />
             </section>
+            <QualityPanel day={net.day} speed={net.speed} t={t} lang={lang} />
             <StabilityPanel day={net.day} week={net.week} t={t} lang={lang} />
             <DevicesTable devices={net.devices} onOpen={openDevice} t={t} lang={lang} />
-            <EventsFeed events={net.events} t={t} lang={lang} />
+            <EventsFeed
+              events={net.events}
+              devices={net.devices ?? NO_DEVICES}
+              onClear={net.clearEvents}
+              onRestore={net.restoreEvents}
+              onOpen={openDevice}
+              t={t}
+              lang={lang}
+            />
           </main>
         )}
       </div>
-      <DeviceDrawer device={opened} onClose={closeDevice} t={t} lang={lang} dir={dir} />
+      <DeviceDrawer
+        device={opened}
+        onClose={closeDevice}
+        onSave={net.saveDevice}
+        t={t}
+        lang={lang}
+        dir={dir}
+      />
     </Box>
   );
 };

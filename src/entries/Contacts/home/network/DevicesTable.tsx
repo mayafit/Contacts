@@ -21,7 +21,7 @@ export interface DeviceFilter {
 /**
  * The devices that pass the filter, sorted by last seen.
  * @param devices - All devices
- * @param filter - Search text (name, IP, MAC, vendor) and toggles
+ * @param filter - Search text (names, tags, IP, MAC, vendor) and toggles
  * @param newestFirst - Sort direction
  */
 export const filterDevices = (
@@ -36,7 +36,10 @@ export const filterDevices = (
         (!filter.online || d.online) &&
         (!filter.isNew || d.status === 'new') &&
         (!filter.randomized || d.randomizedMac) &&
-        (!q || [d.name, d.ip, d.mac, d.vendor].some((v) => v?.toLowerCase().includes(q))),
+        (!q ||
+          [d.customName, d.name, d.ip, d.mac, d.vendor, ...(d.tags ?? [])].some((v) =>
+            v?.toLowerCase().includes(q),
+          )),
     )
     .sort((a, b) => {
       const diff = (Date.parse(b.lastSeen ?? '') || 0) - (Date.parse(a.lastSeen ?? '') || 0);
@@ -142,6 +145,11 @@ const DevicesTable: React.FC<Props> = ({ devices, onOpen, t, lang }) => {
                       {deviceName(t, d)}
                     </button>
                     {d.status === 'new' && <span className="ntag amber">{t('net_new_badge')}</span>}
+                    {(d.tags ?? []).map((tag) => (
+                      <span key={tag} className="ntag" dir="auto">
+                        {tag}
+                      </span>
+                    ))}
                   </th>
                   <td className="num" dir="ltr">
                     {d.ip ?? DASH}

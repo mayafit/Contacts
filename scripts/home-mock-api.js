@@ -298,6 +298,81 @@ const readBody = (req) =>
     });
   });
 
+// ------------------------------------------------------------- network view
+const ago = (minutes) => new Date(Date.now() - minutes * 60000).toISOString().replace(/\.\d+Z$/, 'Z');
+const NET_KINDS = ['router/mesh', 'raspberry-pi', 'raspberry-pi', 'printer', 'tv', 'tv', 'phone', 'phone', 'computer', 'iot', 'iot', 'iot', 'appliance', 'console'];
+const NET_NAMES = ['M9Plus', 'rasp01', 'rasp02', 'HP Color LaserJet', 'TV – סלון', 'PartnerTV BOX', null, null, 'WIN-PC', null, 'ESP-1A2B', null, null, null];
+const netDevices = NET_KINDS.map((kind, i) => ({
+  mac: `aa:bb:cc:dd:ee:${String(i).padStart(2, '0')}`, ip: `192.168.68.${100 + i}`, vendor: i % 3 ? 'Espressif' : null, name: NET_NAMES[i], kind,
+  randomizedMac: kind === 'phone', online: i !== 13, firstSeen: ago(60 * 24 * (i + 1)), lastSeen: ago(i === 13 ? 500 : 0),
+  openPorts: i % 2 ? [22, 80] : [], status: i === 11 ? 'new' : 'known', customName: null, tags: [], detectedKind: kind,
+}));
+const netEvents = [
+  ['critical', 'decoy_touch', 8, 'Decoy port 2323 was touched by 192.168.68.108'], ['critical', 'port_scan', 8, '192.168.68.108 touched 3 decoys'],
+  ['warning', 'new_open_port', 4, 'New open port on TV – סלון: 8009'], ['warning', 'speed_low', null, 'Download speed is low: 9 Mbit/s, usually 52 Mbit/s'],
+  ['info', 'new_device', 11, 'New device 192.168.68.111'], ['info', 'internet_up', null, 'Internet is back after 2m'], ['info', 'sensor_started', null, 'Monitor started'],
+].map(([severity, type, dev, message], i) => ({
+  id: 50 - i, at: ago(5 + i * 40), severity, type, mac: dev === null ? null : netDevices[dev].mac, ip: null, message, cleared: false,
+}));
+const wave = (i, base, swing) => base + swing * Math.sin(i / 9) + swing * 0.4 * Math.sin(i / 2.3);
+
+async function network(req, res, path, url) {
+  let g;
+  if (path === 'live') {
+    return ok(res, { generatedAt: new Date().toISOString(), internet: { up: true, rttMs: { gateway: 2.1, isp: 5, cloudflare: 13.2, google: 14 }, lossPct: 0, jitterMs: 6.2 }, wan: { rxBps: 2e7 + Math.random() * 3e7, txBps: 3e6 + Math.random() * 2e6, linkUp: true }, devicesOnline: 13, alertsOpen: 4, lastEvent: null });
+  }
+  if (path === 'summary') {
+    const open = netEvents.filter((e) => !e.cleared && e.severity !== 'info');
+    return ok(res, { generatedAt: ago(0), devices: { online: 13, known: 12, total: 14, new24h: 1 }, alerts: { open: open.length, critical: open.filter((e) => e.severity === 'critical').length, latest: open.slice(0, 5) }, internet: { up: true, publicIp: null, dnsMs: 12, speedtest: { downMbps: 52, upMbps: 61, at: ago(20) } } });
+  }
+  if (path === 'devices') {
+    return ok(res, netDevices);
+  }
+  if (path === 'events') {
+    return ok(res, netEvents);
+  }
+  if (path === 'stability') {
+    return ok(res, { hours: Number(url.searchParams.get('hours')), uptimePct: 99.95, outages: [{ from: ago(300), to: ago(298), seconds: 120 }], lossPct: 0.1, jitterMs: 8.7, rttP50Ms: 13, rttP95Ms: 62, wanReconnects: 1 });
+  }
+  if (path === 'speedtests') {
+    return ok(res, { hours: 168, tests: Array.from({ length: 168 }, (_, i) => ({ at: ago((167 - i) * 60), downMbps: +wave(i, 50, 6).toFixed(1), upMbps: i < 60 ? null : +wave(i, 60, 5).toFixed(1), idleMs: 12, loadedMs: 48, otherMbps: 2 })), linePeakRxBps: 9.12e8, linePeakTxBps: 1.1e8 });
+  }
+  if (path === 'timeseries') {
+    const wan = url.searchParams.get('metric') === 'wan';
+    return ok(res, { metric: wan ? 'wan' : 'latency', points: Array.from({ length: 288 }, (_, i) => (i > 90 && i < 100 ? { t: ago((287 - i) * 5) } : wan ? { t: ago((287 - i) * 5), rxBps: wave(i, 4e7, 2e7), txBps: wave(i + 20, 6e6, 3e6) } : { t: ago((287 - i) * 5), gateway: wave(i, 3, 1), isp: wave(i, 6, 2), cloudflare: wave(i, 14, 3), google: wave(i + 5, 16, 3) })) });
+  }
+  if ((g = path.match(/^devices\/([^/]+)\/history$/))) {
+    return ok(res, { mac: g[1], segments: [{ from: ago(9000), to: ago(4000) }, { from: ago(2000), to: null }] });
+  }
+  if ((g = path.match(/^devices\/([^/]+)\/details$/))) {
+    const seen = { firstSeen: ago(3000), lastSeen: ago(2) };
+    return ok(res, { mac: decodeURIComponent(g[1]), model: 'Smart TV 65', manufacturer: 'TCL', hostname: null, portsChecked: true, ports: [{ port: 80, name: 'HTTP', open: true }, { port: 8009, name: 'Google Cast', open: true }, { port: 5555, name: 'Android debug (ADB)', open: false }], services: ['_googlecast._tcp', '_spotify-connect._tcp'], traffic: [{ proto: 'mDNS', port: 5353, direction: 'announces', details: ['_googlecast', '_androidtvremote2'], count: 412, ...seen }, { proto: 'SSDP', port: 1900, direction: 'asks', details: ['MediaRenderer'], count: 33, ...seen }, { proto: 'Home Assistant', port: 8123, direction: 'to-pi', details: [], count: 12, ...seen }, { proto: 'Google Cast', port: 8009, direction: 'from-pi', details: [], count: 90, ...seen }], internetVisible: false });
+  }
+  if ((g = path.match(/^devices\/([^/]+)$/)) && req.method === 'PUT') {
+    const d = netDevices.find((x) => x.mac === decodeURIComponent(g[1]));
+    const body = await readBody(req);
+    if (!d || !body) {
+      return fail(res, 400, 'INVALID_INPUT', 'Bad device.');
+    }
+    Object.assign(d, { customName: body.name, tags: body.tags, kind: body.kind || d.detectedKind });
+    return ok(res, body);
+  }
+  if (path === 'alerts/clear' && req.method === 'POST') {
+    const body = await readBody(req);
+    const key = body && (body.through || body.event);
+    if (!key) {
+      return fail(res, 400, 'INVALID_INPUT', 'Bad body.');
+    }
+    netEvents.filter((e) => (body.through ? e.at <= key.at : e.id === key.id)).forEach((e) => (e.cleared = true));
+    return ok(res, { cleared: true });
+  }
+  if (path === 'alerts/cleared' && req.method === 'DELETE') {
+    netEvents.forEach((e) => (e.cleared = false));
+    return ok(res, { cleared: false });
+  }
+  return fail(res, 404, 'NOT_FOUND', 'Not part of the network mock.');
+}
+
 const server = http.createServer(async (req, res) => {
   const origin = req.headers.origin || '*';
   const cors = {
@@ -320,6 +395,9 @@ const server = http.createServer(async (req, res) => {
 
   if (path === '/api/auth/status') {
     return ok(res, { isAuthenticated: true, homeEnabled: true, user: { id: 'mock', email: 'owner@example.test', name: 'Mock Owner' } });
+  }
+  if (path.startsWith('/api/home/network/')) {
+    return network(req, res, path.slice('/api/home/network/'.length), url);
   }
   if (path === '/api/home/activity') {
     return ok(res, buildActivity(Date.now()));

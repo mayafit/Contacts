@@ -36,6 +36,11 @@ jest.mock('../../../../../services/api/BackendApiClient', () => {
       homeNetworkStability: jest.fn(),
       homeNetworkTimeseries: jest.fn(),
       homeNetworkHistory: jest.fn(),
+      homeNetworkDetails: jest.fn(),
+      homeNetworkSpeedtests: jest.fn(),
+      homeNetworkSaveDevice: jest.fn(),
+      homeNetworkClear: jest.fn(),
+      homeNetworkRestore: jest.fn(),
     },
   };
 });
@@ -111,6 +116,13 @@ beforeEach(() => {
     internet: { up: true },
   });
   client.homeNetworkDevices.mockResolvedValue([device({}), phone]);
+  client.homeNetworkSpeedtests.mockResolvedValue({
+    hours: 168,
+    tests: [],
+    linePeakRxBps: null,
+    linePeakTxBps: null,
+  });
+  client.homeNetworkDetails.mockRejectedValue(fail(503));
 });
 afterEach(() => jest.useRealTimers());
 
@@ -330,8 +342,12 @@ describe('NetworkPage', () => {
     jest.useRealTimers();
     expect(await axe(container)).toHaveNoViolations();
     fireEvent.click(screen.getByRole('button', { name: '<img src=x onerror=alert(1)>' }));
-    expect(await screen.findByRole('dialog')).toHaveTextContent('Presence, last 7 days');
-  });
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveTextContent('Presence, last 7 days');
+    expect(dialog).toHaveTextContent('Ports and protocols could not be read.');
+    expect(await axe(dialog)).toHaveNoViolations();
+    // Two scans of the whole page take longer than the usual limit on a busy machine
+  }, 20_000);
 });
 
 describe('DevicesTable', () => {
