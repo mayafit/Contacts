@@ -1,0 +1,91 @@
+/**
+ * @fileoverview Texts of the network view's alerts, names, device details and line quality,
+ * as [English, Hebrew]; part of the Home text table (../strings.ts)
+ * @module Contacts/home/network/networkTexts
+ */
+
+export const NETWORK_TEXTS = {
+  net_ev_speed_low: ['Slow download', 'הורדה איטית'],
+  net_save: ['Save', 'שמירה'],
+  net_saved: ['Saved.', 'נשמר.'],
+  net_save_fail: ['It could not be saved. Try again.', 'השמירה נכשלה. נסו שוב.'],
+
+  net_clear_all: ['Clear all', 'ניקוי הכול'],
+  net_clear: ['Clear', 'ניקוי'],
+  net_clear_one: ['Clear: {0}', 'ניקוי: {0}'],
+  net_clear_fail: [
+    'The alerts could not be changed. Try again.',
+    'לא ניתן לעדכן את ההתראות. נסו שוב.',
+  ],
+  net_show_cleared: ['Show cleared ({0})', 'הצגת אירועים שנוקו ({0})'],
+  net_restore: ['Bring cleared events back', 'החזרת האירועים שנוקו'],
+  net_cleared: ['Cleared', 'נוקה'],
+  net_all_cleared: ['Everything is cleared.', 'הכול נוקה.'],
+  net_explain: ['Explain', 'הסבר'],
+  net_explain_one: ['Explain: {0}', 'הסבר: {0}'],
+  net_ex_what: ['What it means', 'מה זה אומר'],
+  net_ex_why: ['Likely causes', 'סיבות אפשריות'],
+  net_ex_do: ['What to do', 'מה לעשות'],
+  net_event_device: ['Device', 'מכשיר'],
+
+  net_edit_h: ['Name and tags', 'שם ותגיות'],
+  net_f_name: ['Name', 'שם'],
+  net_f_kind: ['Type', 'סוג'],
+  net_f_tags: ['Tags, separated by commas', 'תגיות, מופרדות בפסיקים'],
+  net_f_tags_help: ['Up to 5 tags, 20 characters each.', 'עד 5 תגיות, 20 תווים כל אחת.'],
+  net_kind_auto: ['Automatic ({0})', 'אוטומטי ({0})'],
+  net_random_note: [
+    'This device uses a private address. If it changes the address, it shows as a new device and loses this name. To prevent that, turn off "Private Wi-Fi address" for your home network on the device.',
+    'המכשיר משתמש בכתובת פרטית. אם הכתובת תשתנה, הוא יופיע כמכשיר חדש ויאבד את השם. כדי למנוע זאת, כבו במכשיר את "כתובת Wi-Fi פרטית" עבור הרשת הביתית.',
+  ],
+  net_detected_name: ['Detected name', 'השם שזוהה'],
+  net_model: ['Model', 'דגם'],
+  net_full: ['Full details', 'פרטים מלאים'],
+  net_map_hint: [
+    'Point at a device, or tap it, to see its details.',
+    'הצביעו על מכשיר או הקישו עליו כדי לראות פרטים.',
+  ],
+
+  net_receives: ['Receives', 'מקבל'],
+  net_sends: ['Sends', 'שולח'],
+  net_ports_accepts: ['Accepts connections on', 'מקבל חיבורים בפורטים'],
+  net_port_closed: ['closed now', 'סגור כעת'],
+  net_ports_unchecked: ['Not checked yet.', 'עדיין לא נבדק.'],
+  net_services: ['Services it announces', 'שירותים שהוא מכריז עליהם'],
+  net_dir_announces: ['Announces', 'מכריז'],
+  net_dir_asks: ['Looks for', 'מחפש'],
+  net_dir_to_pi: ['Connects to the Raspberry Pi', 'מתחבר ל-Raspberry Pi'],
+  net_dir_from_pi: ['Connected to by the Raspberry Pi', 'ה-Raspberry Pi מתחבר אליו'],
+  net_proto_port: ['port {0}', 'פורט {0}'],
+  net_seen_times: ['seen {0} times, last {1}', 'נראה {0} פעמים, לאחרונה {1}'],
+  net_traffic_none: ['Nothing seen yet.', 'עדיין לא נראה דבר.'],
+  net_traffic_note: [
+    'The monitor sees what a device sends to the whole network and what it exchanges with the Raspberry Pi. Its traffic with the internet and with other devices passes only through the router, so it is not listed here.',
+    'הניטור רואה את מה שהמכשיר שולח לכל הרשת ואת מה שהוא מחליף עם ה-Raspberry Pi. התעבורה שלו עם האינטרנט ועם מכשירים אחרים עוברת רק דרך הנתב, ולכן אינה מופיעה כאן.',
+  ],
+  net_details_fail: [
+    'Ports and protocols could not be read.',
+    'לא ניתן לקרוא את הפורטים והפרוטוקולים.',
+  ],
+
+  net_quality_h: ['Internet quality', 'איכות האינטרנט'],
+  net_q_good: ['Good', 'טובה'],
+  net_q_fair: ['Fair', 'בינונית'],
+  net_q_poor: ['Poor', 'חלשה'],
+  net_q_unknown: ['Not enough data yet', 'אין עדיין מספיק נתונים'],
+  net_q_overall: ['Connection quality, last 24 hours', 'איכות החיבור, 24 השעות האחרונות'],
+  net_q_measure: ['Measure', 'מדד'],
+  net_q_value: ['Value', 'ערך'],
+  net_q_rating: ['Rating', 'דירוג'],
+  net_q_loaded: ['Added delay while downloading', 'עיכוב נוסף בזמן הורדה'],
+  net_q_speed: ['Speed compared to usual', 'מהירות ביחס לרגיל'],
+  net_speed_h: ['Speed tests, last 7 days', 'בדיקות מהירות, 7 הימים האחרונים'],
+  net_speed_last: ['Last test', 'הבדיקה האחרונה'],
+  net_speed_usual: ['Usual download', 'הורדה רגילה'],
+  net_speed_peak: ['Fastest download seen on the line', 'ההורדה המהירה ביותר שנראתה בקו'],
+  net_speed_note: [
+    'A test runs every hour from the Raspberry Pi. Its Wi-Fi limits the result to about 50 Mbit/s, so use it to spot changes, not to check the speed you pay for. The fastest download comes from the router and is not limited by the Wi-Fi.',
+    'בדיקה רצה בכל שעה מה-Raspberry Pi. ה-Wi-Fi שלו מגביל את התוצאה לכ-50 מגה־ביט לשנייה, לכן היא מתאימה לזיהוי שינויים ולא לבדיקת המהירות שעליה אתם משלמים. ההורדה המהירה ביותר נמדדת בנתב ואינה מוגבלת על ידי ה-Wi-Fi.',
+  ],
+  net_chart_cursor: ['{0}: values at a point in time', '{0}: ערכים בנקודת זמן'],
+} as const satisfies Record<string, readonly [string, string]>;

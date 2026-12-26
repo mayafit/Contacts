@@ -36,14 +36,14 @@ const polar = (radius: number, degrees: number): { x: number; y: number } => {
 };
 
 /**
- * MACs and IPs with a critical event in the last 24 hours.
+ * MACs and IPs with a critical event in the last 24 hours that the Owner has not cleared.
  * @param events - Recent events
  * @param nowMs - Now
  */
 export const criticalTargets = (events: NetEvent[], nowMs: number): Set<string> => {
   const hit = new Set<string>();
   events.forEach((e) => {
-    if (e.severity === 'critical' && e.at && nowMs - Date.parse(e.at) < 86_400_000) {
+    if (!e.cleared && e.severity === 'critical' && e.at && nowMs - Date.parse(e.at) < 86_400_000) {
       if (e.mac) {
         hit.add(e.mac);
       }

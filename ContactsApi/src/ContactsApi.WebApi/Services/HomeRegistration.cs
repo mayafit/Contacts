@@ -57,10 +57,12 @@ public static class HomeRegistration
         services.AddHostedService<HomeLiveFeedHost>();
         services.AddSingleton<HomeLiveSessionCheck>();
 
-        // The network view: read-only calls to the collector, at its configured address only
+        // The network view: read-only calls to the collector, at its configured address only, and the Owner's choices
         var network = configuration.GetSection(HomeNetworkOptions.Section).Get<HomeNetworkOptions>() ?? new HomeNetworkOptions();
         services.AddSingleton(network);
         services.AddSingleton(sp => new HomeNetworkCache(sp.GetRequiredService<TimeProvider>()));
+        services.TryAddScoped<IHomeNetworkPrefsStore, OwnerHomeNetworkPrefsStore>();
+        services.AddScoped<HomeNetworkService>();
         services.AddHttpClient<HomeNetworkClient>(c => HomeNetworkClient.Configure(c, network))
             .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
             {

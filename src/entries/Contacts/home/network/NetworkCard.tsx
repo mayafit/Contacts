@@ -71,7 +71,8 @@ const NetworkCard: React.FC<{ t: Translate }> = ({ t }) => {
     return null;
   }
 
-  const open = summary?.alerts.open ?? live?.alertsOpen ?? 0;
+  // Not live.alertsOpen: the monitor does not know which alerts the Owner cleared
+  const open = summary?.alerts.open ?? 0;
   const critical = summary?.alerts.critical ?? 0;
   const up = live?.internet.up;
 
@@ -135,7 +136,7 @@ const NetworkCard: React.FC<{ t: Translate }> = ({ t }) => {
           </dl>
         </div>
       )}
-      {live && (
+      {live && summary && (
         <p
           className={`nchip${critical > 0 ? ' crit' : open > 0 ? ' warn' : ''}`}
           data-testid="net-alerts"

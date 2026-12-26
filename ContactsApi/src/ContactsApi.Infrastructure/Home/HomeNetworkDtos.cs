@@ -18,7 +18,7 @@ public record NetProbe(string? Target, string? Label, double? RttMs, double? Los
 public record NetWanCounters(double? RxBps, double? TxBps, double? RxTotal, double? TxTotal, string? Source);
 
 /// <summary>The last speed test</summary>
-public record NetSpeedtest(double? DownMbps, string? At);
+public record NetSpeedtest(double? DownMbps, double? UpMbps, string? At);
 
 /// <summary>The internet part of the summary</summary>
 public record NetInternet(bool? Up, string? PublicIp, IReadOnlyList<NetProbe>? Probes, double? DnsMs, NetWanCounters? Wan, NetSpeedtest? Speedtest);
@@ -30,7 +30,11 @@ public record NetWifi(string? Iface, double? SignalDbm, double? Quality, string?
 public record NetDeviceCounts(int Online, int Known, int Total, int New24h);
 
 /// <summary>One event of the collector</summary>
-public record NetEvent(long Id, string? At, string? Severity, string? Type, string? Mac, string? Ip, string? Message);
+public record NetEvent(long Id, string? At, string? Severity, string? Type, string? Mac, string? Ip, string? Message)
+{
+    /// <summary>Whether the Owner cleared it (set by Echo, whatever the collector says)</summary>
+    public bool Cleared { get; init; }
+}
 
 /// <summary>Alerts of the last day</summary>
 public record NetAlerts(int Open, int Critical, IReadOnlyList<NetEvent>? Latest);
@@ -60,7 +64,33 @@ public record NetStability(int Hours, double? UptimePct, IReadOnlyList<NetOutage
 
 /// <summary>One device on the network</summary>
 public record NetDevice(string? Mac, string? Ip, string? Vendor, string? Name, string? Kind, bool RandomizedMac, bool Online,
-    string? FirstSeen, string? LastSeen, IReadOnlyList<int>? OpenPorts, string? Status);
+    string? FirstSeen, string? LastSeen, IReadOnlyList<int>? OpenPorts, string? Status)
+{
+    /// <summary>The Owner's name for it (this and the next two are set by Echo, whatever the collector says)</summary>
+    public string? CustomName { get; init; }
+
+    /// <summary>The Owner's tags</summary>
+    public IReadOnlyList<string>? Tags { get; init; }
+
+    /// <summary>The type the collector detected; <c>Kind</c> is the Owner's choice when there is one</summary>
+    public string? DetectedKind { get; init; }
+}
+
+/// <summary>One port of a device; closed ones were open at an earlier check</summary>
+public record NetPort(int Port, string? Name, bool Open);
+
+/// <summary>What the monitor saw a device do: <c>announces</c>, <c>asks</c>, <c>to-pi</c> or <c>from-pi</c></summary>
+public record NetTraffic(string? Proto, int Port, string? Direction, IReadOnlyList<string>? Details, long Count, string? FirstSeen, string? LastSeen);
+
+/// <summary>GET /api/home/network/devices/{mac}/details</summary>
+public record NetDeviceDetails(string? Mac, string? Model, string? Manufacturer, string? Hostname, bool PortsChecked,
+    IReadOnlyList<NetPort>? Ports, IReadOnlyList<string>? Services, IReadOnlyList<NetTraffic>? Traffic, bool InternetVisible);
+
+/// <summary>One speed test from the monitoring Pi, over its own link</summary>
+public record NetSpeedResult(string? At, double? DownMbps, double? UpMbps, double? IdleMs, double? LoadedMs, double? OtherMbps);
+
+/// <summary>GET /api/home/network/speedtests; the peaks are the fastest rates the router's counters saw (bits per second)</summary>
+public record NetSpeedtests(int Hours, IReadOnlyList<NetSpeedResult>? Tests, double? LinePeakRxBps, double? LinePeakTxBps);
 
 /// <summary>One stretch of presence; <c>To</c> is null while still online</summary>
 public record NetSegment(string? From, string? To);

@@ -102,6 +102,8 @@ public class HomePrefsTests
     [Fact]
     public void Home_and_home_shortcuts_are_internal_settings_kinds()
     {
+        Assert.DoesNotContain(HomeNetworkPrefs.Kind, ContactsApi.Infrastructure.Atlas.OwnerSettingsService.Kinds);
+        Assert.Contains(HomeNetworkPrefs.Kind, ContactsApi.Infrastructure.Atlas.OwnerSettingsService.InternalKinds);
         Assert.DoesNotContain("home", ContactsApi.Infrastructure.Atlas.OwnerSettingsService.Kinds);
         Assert.DoesNotContain("home-shortcuts", ContactsApi.Infrastructure.Atlas.OwnerSettingsService.Kinds);
         Assert.Contains("home", ContactsApi.Infrastructure.Atlas.OwnerSettingsService.InternalKinds);

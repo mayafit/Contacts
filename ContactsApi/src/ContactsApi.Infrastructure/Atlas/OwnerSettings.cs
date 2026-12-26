@@ -23,9 +23,9 @@ public class OwnerSettingsService
 
     /// <summary>
     /// Kinds only a module reads and writes, after validating the document itself (AD-59 rule 1): the
-    /// Home module's choices and shortcuts. The generic settings endpoint refuses them.
+    /// Home module's choices and shortcuts, and the network view's names and cleared alerts. The generic settings endpoint refuses them.
     /// </summary>
-    public static readonly HashSet<string> InternalKinds = new(StringComparer.Ordinal) { "home", "home-shortcuts" };
+    public static readonly HashSet<string> InternalKinds = new(StringComparer.Ordinal) { "home", "home-shortcuts", "home-network" };
 
     /// <summary>The largest document kept (UTF-8 bytes)</summary>
     public const int MaxBytes = 64 * 1024;

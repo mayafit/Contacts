@@ -1,5 +1,6 @@
 /**
- * @fileoverview One device: details, open ports and when it was present
+ * @fileoverview One device: the Owner's name and tags, details, ports and
+ * protocols, and when it was present
  * @module Contacts/home/network/DeviceDrawer
  */
 
@@ -7,8 +8,10 @@ import React, { useEffect, useState } from 'react';
 import { Drawer } from '@mui/material';
 import { backendApiClient } from '../../../../services/api/BackendApiClient';
 import type { HomeLang, Translate } from '../strings';
+import DeviceForm from './DeviceForm';
+import DeviceTraffic from './DeviceTraffic';
 import { DASH, deviceName, kindLabel, presence, when } from './format';
-import type { NetDevice, NetSegment } from './types';
+import type { NetDevice, NetDeviceChoice, NetDeviceDetails, NetSegment } from './types';
 
 const DAY = 86_400_000;
 
@@ -22,7 +25,7 @@ const Bar: React.FC<{ title: string; segments: NetSegment[]; windowMs: number; t
   const summary = t('net_presence_pct', Math.round(covered * 100));
   return (
     <div>
-      <h4>{title}</h4>
+      <h3>{title}</h3>
       <svg
         className="nbar"
         viewBox="0 0 1000 24"
@@ -49,6 +52,7 @@ const Bar: React.FC<{ title: string; segments: NetSegment[]; windowMs: number; t
 interface Props {
   device: NetDevice | null;
   onClose: () => void;
+  onSave: (mac: string, choice: NetDeviceChoice) => Promise<void>;
   t: Translate;
   lang: HomeLang;
   dir: 'rtl' | 'ltr';
@@ -58,9 +62,12 @@ interface Props {
  * A side drawer; MUI keeps the focus inside and closes it on Escape.
  * @returns Drawer
  */
-const DeviceDrawer: React.FC<Props> = ({ device, onClose, t, lang, dir }) => {
+const DeviceDrawer: React.FC<Props> = ({ device, onClose, onSave, t, lang, dir }) => {
   const mac = device?.mac ?? null;
   const [history, setHistory] = useState<{ mac: string; segments: NetSegment[] | null } | null>(
+    null,
+  );
+  const [facts, setFacts] = useState<{ mac: string; details: NetDeviceDetails | null } | null>(
     null,
   );
 
@@ -73,12 +80,18 @@ const DeviceDrawer: React.FC<Props> = ({ device, onClose, t, lang, dir }) => {
       (h) => current && setHistory({ mac, segments: h.segments ?? [] }),
       () => current && setHistory({ mac, segments: null }),
     );
+    backendApiClient.homeNetworkDetails(mac).then(
+      (details) => current && setFacts({ mac, details }),
+      () => current && setFacts({ mac, details: null }),
+    );
     return () => {
       current = false;
     };
   }, [mac]);
 
   const loaded = history && history.mac === mac ? history : null;
+  const seen = facts && facts.mac === mac ? facts : null;
+  const model = [seen?.details?.manufacturer, seen?.details?.model].filter(Boolean).join(' ');
 
   return (
     <Drawer
@@ -105,7 +118,20 @@ const DeviceDrawer: React.FC<Props> = ({ device, onClose, t, lang, dir }) => {
               {t('net_close')}
             </button>
           </div>
+          <DeviceForm key={mac} device={device} onSave={onSave} t={t} />
           <dl className="nfacts">
+            {device.customName && device.name && (
+              <>
+                <dt>{t('net_detected_name')}</dt>
+                <dd dir="auto">{device.name}</dd>
+              </>
+            )}
+            {model && (
+              <>
+                <dt>{t('net_model')}</dt>
+                <dd dir="auto">{model}</dd>
+              </>
+            )}
             <dt>{t('net_col_state')}</dt>
             <dd>{device.online ? t('net_state_on') : t('net_state_off')}</dd>
             <dt>{t('net_col_ip')}</dt>
@@ -121,12 +147,19 @@ const DeviceDrawer: React.FC<Props> = ({ device, onClose, t, lang, dir }) => {
             <dt>{t('net_col_seen')}</dt>
             <dd>{when(device.lastSeen, lang)}</dd>
           </dl>
-          <h4>{t('net_ports')}</h4>
-          <p className="num" dir="ltr">
-            {(device.openPorts ?? []).length > 0
-              ? device.openPorts?.join(', ')
-              : t('net_ports_none')}
-          </p>
+          {!seen ? (
+            <p role="status">{t('loading')}</p>
+          ) : seen.details ? (
+            <DeviceTraffic details={seen.details} t={t} lang={lang} />
+          ) : (
+            <>
+              <h3>{t('net_ports')}</h3>
+              <p className="num" dir="ltr">
+                {(device.openPorts ?? []).join(', ') || t('net_ports_none')}
+              </p>
+              <p role="alert">{t('net_details_fail')}</p>
+            </>
+          )}
           {!loaded ? (
             <p role="status">{t('loading')}</p>
           ) : loaded.segments === null ? (

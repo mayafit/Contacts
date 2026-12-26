@@ -101,6 +101,21 @@ public class HomeNetworkClient
         GetAsync<NetHistory>($"api/v1/devices/{mac}/history?days={days}", ShortTtl,
             h => h with { Segments = Take(h.Segments, 2000) }, ct, notFound: true);
 
+    /// <summary>What one device offers and sends</summary>
+    /// <exception cref="HomeNotFoundException">The collector does not know the MAC</exception>
+    public Task<NetDeviceDetails> GetDetailsAsync(string mac, CancellationToken ct = default) =>
+        GetAsync<NetDeviceDetails>($"api/v1/devices/{mac}/details", ShortTtl,
+            d => d with
+            {
+                Ports = Take(d.Ports, 128).Where(p => p.Port is > 0 and < 65536).ToList(),
+                Services = Take(d.Services, 20),
+                Traffic = Take(d.Traffic, 64).Select(t => t with { Details = Take(t.Details, 12) }).ToList()
+            }, ct, notFound: true);
+
+    /// <summary>Speed tests of the last hours</summary>
+    public Task<NetSpeedtests> GetSpeedtestsAsync(int hours, CancellationToken ct = default) =>
+        GetAsync<NetSpeedtests>($"api/v1/speedtests?hours={hours}", LongTtl, s => s with { Tests = Take(s.Tests, 1000) }, ct);
+
     /// <summary>Recent events, newest first</summary>
     public async Task<IReadOnlyList<NetEvent>> GetEventsAsync(int limit, DateTimeOffset? since, CancellationToken ct = default)
     {
@@ -181,7 +196,8 @@ public class HomeNetworkClient
     private static bool Unwanted(Rune r) => Rune.GetUnicodeCategory(r) is UnicodeCategory.Control or UnicodeCategory.Format
         or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator;
 
-    private static string Clean(string text)
+    /// <summary>The text without those characters</summary>
+    internal static string Clean(string text)
     {
         var clean = new StringBuilder(text.Length);
         foreach (var rune in text.EnumerateRunes())
